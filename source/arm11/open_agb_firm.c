@@ -384,7 +384,7 @@ static void drawMenu(void)
 		          "%s?\n\n"
 		          "A: Confirm\n"
 		          "B: Cancel",
-		          g_confirmAction == 1 ? "Pick another game" : "Power off");
+		          g_confirmAction == 1 ? "Reboot 3DS" : "Power off");
 	}
 	else
 	{
@@ -400,7 +400,7 @@ static void drawMenu(void)
 		if(volume != NULL) ee_printf("%s\n", volume);
 		else               ee_printf("%d\n", g_oafConfig.volume);
 
-		ee_printf("%c Pick another game\n"
+		ee_printf("%c Reboot 3DS\n"
 		          "%c Power off\n\n"
 		          "A: Toggle/Select  B: Close\n"
 		          "Up/Down: Move  Left/Right: Adjust",
@@ -433,7 +433,7 @@ static OafAction updateMenu(const u32 kDown)
 		}
 		else if(kDown & KEY_A)
 		{
-			const OafAction action = (g_confirmAction == 1 ? OAF_ACTION_RESTART : OAF_ACTION_POWER_OFF);
+			const OafAction action = (g_confirmAction == 1 ? OAF_ACTION_REBOOT : OAF_ACTION_POWER_OFF);
 			g_confirmAction = 0;
 			closeMenu();
 			return action;

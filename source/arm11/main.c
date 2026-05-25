@@ -72,9 +72,8 @@ int main(void)
 	if(res == RES_OK)
 	{
 		OafAction action = OAF_ACTION_NONE;
-		while((res = oafInitAndRun()) == RES_OK)
+		if((res = oafInitAndRun()) == RES_OK)
 		{
-			action = OAF_ACTION_NONE;
 			while(action == OAF_ACTION_NONE)
 			{
 				hidScanInput();
@@ -86,7 +85,7 @@ int main(void)
 			}
 
 			oafFinish();
-			if(action != OAF_ACTION_RESTART) break;
+			if(action == OAF_ACTION_REBOOT) power_reboot();
 		}
 	}
 	if(res != RES_OK) printErrorWaitInput(res, 0);

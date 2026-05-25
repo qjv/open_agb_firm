@@ -34,7 +34,7 @@ Result oafInitAndRun(void);
 typedef enum
 {
 	OAF_ACTION_NONE = 0,
-	OAF_ACTION_RESTART,
+	OAF_ACTION_REBOOT,
 	OAF_ACTION_POWER_OFF
 } OafAction;
 

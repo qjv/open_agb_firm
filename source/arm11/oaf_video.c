@@ -482,7 +482,7 @@ static void drawBatteryRegion(u8 *const buf, const bool draw, const u8 level, co
 	const u8 min = (td->min / 16 * 10) + (td->min % 16);
 	static const u8 colonGlyph[5] = {0x0, 0x2, 0x0, 0x2, 0x0};
 	const u32 timeY = textY + 6;
-	u32 timeX = BATT_BODY_X + (BATT_BODY_W / 2) - 8;
+	u32 timeX = BATT_BODY_X + (BATT_BODY_W / 2) - 7;
 	drawGlyph3x5(buf, timeX, timeY, g_digitFont[hour / 10]); timeX += 4;
 	drawGlyph3x5(buf, timeX, timeY, g_digitFont[hour % 10]); timeX += 4;
 	drawGlyph3x5(buf, timeX, timeY, colonGlyph);            timeX += 2;
