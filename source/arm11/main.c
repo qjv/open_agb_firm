@@ -40,7 +40,7 @@ static void handleLidSleep(void)
 	GFX_powerOffBacklight(GFX_BL_BOTH);
 	MCU_setPowerLedPattern(MCU_PWR_LED_SLEEP);
 
-	while(!GPIO_read(GPIO_1_SHELL))
+	while(GPIO_read(GPIO_1_SHELL))
 		__wfi();
 
 	MCU_setPowerLedPattern(MCU_PWR_LED_AUTO);
@@ -67,7 +67,7 @@ int main(void)
 			hidScanInput();
 			const u32 extraKeys = hidGetExtraKeys(KEY_SHELL);
 			if(extraKeys & (KEY_POWER_HELD | KEY_POWER)) break;
-			if((extraKeys & KEY_SHELL) || !GPIO_read(GPIO_1_SHELL)) handleLidSleep();
+			if((extraKeys & KEY_SHELL) || GPIO_read(GPIO_1_SHELL)) handleLidSleep();
 
 			oafUpdate();
 		}

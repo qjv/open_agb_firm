@@ -410,9 +410,9 @@ void oafUpdate(void)
 		g_botBacklightOn = !g_botBacklightOn;
 		if(g_botBacklightOn)
 		{
+			consoleClear();
+			g_statsFrameCount = 0;
 			GFX_powerOnBacklight(GFX_BL_BOT);
-			if(g_statsFrameCount % 600 != 0)
-				g_statsFrameCount = (g_statsFrameCount / 600 + 1) * 600;
 		}
 		else GFX_powerOffBacklight(GFX_BL_BOT);
 	}
