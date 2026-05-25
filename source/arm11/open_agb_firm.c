@@ -47,6 +47,7 @@ static KHandle g_frameReadyEvent = 0;
 static u16 g_gameInputSelect = 0;
 static bool g_menuOpen = false;
 static u8 g_menuCursor = 0;
+static u8 g_confirmAction = 0;
 
 
 
@@ -374,19 +375,38 @@ static void closeMenu(void)
 static void drawMenu(void)
 {
 	consoleClear();
-	ee_printf("== open_agb_firm ==\n\n"
-	          "%c Resume\n"
-	          "%c Battery/time: %s\n"
-	          "%c Brightness: %u\n"
-	          "%c Pick another game\n"
-	          "%c Power off\n\n"
-	          "A: Select  B: Close\n"
-	          "Up/Down: Move  Left/Right: Brightness",
-	          g_menuCursor == 0 ? '>' : ' ',
-	          g_menuCursor == 1 ? '>' : ' ', OAF_videoGetBatteryOverlay() ? "on" : "off",
-	          g_menuCursor == 2 ? '>' : ' ', g_oafConfig.backlight,
-	          g_menuCursor == 3 ? '>' : ' ',
-	          g_menuCursor == 4 ? '>' : ' ');
+	const char *const volume =
+		(g_oafConfig.volume > 48 ? "slider" : (g_oafConfig.volume == -128 ? "mute" : NULL));
+
+	if(g_confirmAction != 0)
+	{
+		ee_printf("== Confirm ==\n\n"
+		          "%s?\n\n"
+		          "A: Confirm\n"
+		          "B: Cancel",
+		          g_confirmAction == 1 ? "Pick another game" : "Power off");
+	}
+	else
+	{
+		ee_printf("== open_agb_firm ==\n\n"
+		          "%c Resume\n"
+		          "%c Battery/time: %s\n"
+		          "%c Brightness: %u\n"
+		          "%c Volume: ",
+		          g_menuCursor == 0 ? '>' : ' ',
+		          g_menuCursor == 1 ? '>' : ' ', OAF_videoGetBatteryOverlay() ? "on" : "off",
+		          g_menuCursor == 2 ? '>' : ' ', g_oafConfig.backlight,
+		          g_menuCursor == 3 ? '>' : ' ');
+		if(volume != NULL) ee_printf("%s\n", volume);
+		else               ee_printf("%d\n", g_oafConfig.volume);
+
+		ee_printf("%c Pick another game\n"
+		          "%c Power off\n\n"
+		          "A: Toggle/Select  B: Close\n"
+		          "Up/Down: Move  Left/Right: Adjust",
+		          g_menuCursor == 4 ? '>' : ' ',
+		          g_menuCursor == 5 ? '>' : ' ');
+	}
 	GFX_flushBuffers();
 }
 
@@ -394,6 +414,7 @@ static void openMenu(void)
 {
 	g_menuOpen = true;
 	g_menuCursor = 0;
+	g_confirmAction = 0;
 	GFX_setForceBlack(false, false);
 	GFX_powerOnBacklight(GFX_BL_BOT);
 	LGY11_setInputState(0);
@@ -403,6 +424,24 @@ static void openMenu(void)
 
 static OafAction updateMenu(const u32 kDown)
 {
+	if(g_confirmAction != 0)
+	{
+		if(kDown & KEY_B)
+		{
+			g_confirmAction = 0;
+			drawMenu();
+		}
+		else if(kDown & KEY_A)
+		{
+			const OafAction action = (g_confirmAction == 1 ? OAF_ACTION_RESTART : OAF_ACTION_POWER_OFF);
+			g_confirmAction = 0;
+			closeMenu();
+			return action;
+		}
+
+		return OAF_ACTION_NONE;
+	}
+
 	if(kDown & KEY_B)
 	{
 		closeMenu();
@@ -411,12 +450,12 @@ static OafAction updateMenu(const u32 kDown)
 
 	if(kDown & KEY_DUP)
 	{
-		g_menuCursor = (g_menuCursor == 0 ? 4 : g_menuCursor - 1);
+		g_menuCursor = (g_menuCursor == 0 ? 5 : g_menuCursor - 1);
 		drawMenu();
 	}
 	else if(kDown & KEY_DDOWN)
 	{
-		g_menuCursor = (g_menuCursor == 4 ? 0 : g_menuCursor + 1);
+		g_menuCursor = (g_menuCursor == 5 ? 0 : g_menuCursor + 1);
 		drawMenu();
 	}
 
@@ -427,6 +466,16 @@ static OafAction updateMenu(const u32 kDown)
 			changeBacklight(-g_oafConfig.backlightSteps);
 			drawMenu();
 		}
+		else if(g_menuCursor == 3)
+		{
+			if(g_oafConfig.volume <= 48)
+			{
+				if(g_oafConfig.volume <= -124) g_oafConfig.volume = -128;
+				else g_oafConfig.volume -= 4;
+				CODEC_setVolumeOverride(g_oafConfig.volume);
+				drawMenu();
+			}
+		}
 	}
 	else if(kDown & KEY_DRIGHT)
 	{
@@ -434,6 +483,17 @@ static OafAction updateMenu(const u32 kDown)
 		{
 			changeBacklight(g_oafConfig.backlightSteps);
 			drawMenu();
+		}
+		else if(g_menuCursor == 3)
+		{
+			if(g_oafConfig.volume <= 48)
+			{
+				if(g_oafConfig.volume == -128) g_oafConfig.volume = -124;
+				else if(g_oafConfig.volume >= 48) g_oafConfig.volume = 48;
+				else g_oafConfig.volume += 4;
+				CODEC_setVolumeOverride(g_oafConfig.volume);
+				drawMenu();
+			}
 		}
 	}
 
@@ -456,11 +516,21 @@ static OafAction updateMenu(const u32 kDown)
 			break;
 
 		case 3:
-			closeMenu();
-			return OAF_ACTION_RESTART;
+			if(g_oafConfig.volume > 48) g_oafConfig.volume = -20;
+			else                        g_oafConfig.volume = 127;
+			CODEC_setVolumeOverride(g_oafConfig.volume);
+			drawMenu();
+			break;
 
 		case 4:
-			return OAF_ACTION_POWER_OFF;
+			g_confirmAction = 1;
+			drawMenu();
+			break;
+
+		case 5:
+			g_confirmAction = 2;
+			drawMenu();
+			break;
 	}
 
 	return OAF_ACTION_NONE;
@@ -511,5 +581,6 @@ void oafFinish(void)
 	g_frameReadyEvent = 0;
 	g_gameInputSelect = 0;
 	g_menuOpen = false;
+	g_confirmAction = 0;
 	LGY11_deinit();
 }
