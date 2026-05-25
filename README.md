@@ -33,6 +33,8 @@ SELECT+Y - Dump hardware frame output to `/3ds/open_agb_firm/screenshots/YYYY_MM
 * The file name is the current date and time from your real-time clock.
 * If the screen output freezes, press HOME to fix it. This is a hard to track down bug that will be fixed.
 
+SELECT+X - Toggle the top-screen battery indicator.
+
 X+UP/DOWN - Adjust screen brightness up or down by `backlightSteps` units.
 
 X+LEFT - Turn off LCD backlight.
@@ -69,6 +71,9 @@ General settings.
 * Default: `true`
 
 `bool useSavesFolder` - Use `/3ds/open_agb_firm/saves` for save files instead of the ROM directory.
+* Default: `true`
+
+`bool showBattery` - Show the top-screen battery indicator during gameplay.
 * Default: `true`
 
 ### Video
