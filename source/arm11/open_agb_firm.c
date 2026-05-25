@@ -404,7 +404,8 @@ void oafUpdate(void)
 	LGY11_setInputState(pressed);
 
 	// Toggle bottom screen backlight with Y + TOUCH.
-	if(kDown == KEY_TOUCH && kHeld == (KEY_Y | KEY_TOUCH))
+	if((kHeld & (KEY_Y | KEY_TOUCH)) == (KEY_Y | KEY_TOUCH) &&
+	   (kDown & (KEY_Y | KEY_TOUCH)) != 0)
 	{
 		g_botBacklightOn = !g_botBacklightOn;
 		if(g_botBacklightOn)

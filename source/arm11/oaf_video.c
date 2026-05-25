@@ -416,7 +416,7 @@ static inline void setPixelTiled(u8 *const buf, const u32 screenX, const u32 scr
 #define BATT_INNER_W   (BATT_BODY_W - 2)  // 4
 #define BATT_INNER_H   (BATT_BODY_H - 2)  // 24
 
-static void drawBatteryRegion(u8 *const buf, const bool draw)
+static void drawBatteryRegion(u8 *const buf, const bool draw, const u8 level)
 {
 	// Clear the entire indicator region to black.
 	for(u32 sy = BATT_REGION_Y; sy < BATT_REGION_Y + BATT_REGION_H; sy++)
@@ -424,8 +424,6 @@ static void drawBatteryRegion(u8 *const buf, const bool draw)
 			setPixelTiled(buf, sx, sy, 0, 0, 0);
 
 	if(!draw) goto flush;
-
-	const u8 level = MCU_getBatteryLevel();
 
 	// Color based on level.
 	u8 cr, cg, cb;
@@ -546,36 +544,31 @@ static void gbaGfxHandler(void *args)
 			const u32 kHeld = hidKeysHeld();
 			const u32 kDown = hidKeysDown();
 			bool toggled = false;
-			if(kHeld == (KEY_X | KEY_SELECT) && kDown != 0)
+			if((kHeld & (KEY_X | KEY_SELECT)) == (KEY_X | KEY_SELECT) &&
+			   (kDown & (KEY_X | KEY_SELECT)) != 0)
 			{
 				g_showBattery = !g_showBattery;
 				toggled = true;
 			}
 
-			static u8 prevLevel = 0;
+			static u8 batteryLevel = 0xFF;
 			static u32 frameCount = 0;
 			if(g_showBattery)
 			{
-				// Refresh battery level roughly every 2 seconds.
-				bool needsRedraw = toggled;
-				if(++frameCount >= 120)
+				// Refresh battery level roughly every 2 seconds, but redraw every frame
+				// because the GPU render pass can overwrite the indicator region.
+				if(batteryLevel == 0xFF || ++frameCount >= 120)
 				{
 					frameCount = 0;
-					const u8 newLevel = MCU_getBatteryLevel();
-					if(newLevel != prevLevel)
-					{
-						prevLevel = newLevel;
-						needsRedraw = true;
-					}
+					batteryLevel = MCU_getBatteryLevel();
 				}
 
-				if(needsRedraw)
-					drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, true);
+				drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, true, batteryLevel);
 			}
 			else if(toggled)
 			{
 				// Just toggled off — clear the region.
-				drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, false);
+				drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, false, 0);
 				frameCount = 0;
 			}
 
@@ -700,7 +693,7 @@ KHandle OAF_videoInit(void)
 	// Initialize battery indicator from config.
 	g_showBattery = g_oafConfig.showBattery;
 	if(g_showBattery)
-		drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, true);
+		drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, true, MCU_getBatteryLevel());
 
 	return frameReadyEvent;
 }
