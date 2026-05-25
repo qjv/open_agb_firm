@@ -392,22 +392,14 @@ static inline void setPixelTiled(u8 *const buf, const u32 screenX, const u32 scr
 	buf[offset + 2] = r;
 }
 
-// Vertical battery indicator in the top-right corner.
+// Clock and vertical battery indicator in the top-right corner.
 // Fits within the right-side border strip (x>=360) that is not overwritten
 // by the GPU in any scaler mode.
-//
-// Layout (screen coords):
-//   y=2:       terminal nub (2px wide, centered on body)
-//   y=3..10:   battery body outline 6px wide x 8px tall
-//   y=12..16:  percentage text (up to 15px wide x 5px, centered)
-//
-// Body at x=385..390, nub at x=387..388, text centered on x=387
-// Bounding box for clear/flush: x=380..399, y=2..16
 
 #define BATT_REGION_X  (380u)
 #define BATT_REGION_Y  (2u)
 #define BATT_REGION_W  (20u)  // x 380..399
-#define BATT_REGION_H  (15u)  // y 2..16
+#define BATT_REGION_H  (21u)  // y 2..22
 
 #define BATT_BODY_X    (385u)
 #define BATT_BODY_Y    (3u)
@@ -416,7 +408,15 @@ static inline void setPixelTiled(u8 *const buf, const u32 screenX, const u32 scr
 #define BATT_INNER_W   (BATT_BODY_W - 2)  // 4
 #define BATT_INNER_H   (BATT_BODY_H - 2)  // 24
 
-static void drawBatteryRegion(u8 *const buf, const bool draw, const u8 level)
+static void drawGlyph3x5(u8 *const buf, const u32 x, const u32 y, const u8 glyph[5])
+{
+	for(u32 dy = 0; dy < 5; dy++)
+		for(u32 dx = 0; dx < 3; dx++)
+			if(glyph[dy] & (4 >> dx))
+				setPixelTiled(buf, x + dx, y + dy, 255, 255, 255);
+}
+
+static void drawBatteryRegion(u8 *const buf, const bool draw, const u8 level, const RtcTimeDate *const td)
 {
 	// Clear the entire indicator region to black.
 	for(u32 sy = BATT_REGION_Y; sy < BATT_REGION_Y + BATT_REGION_H; sy++)
@@ -471,17 +471,22 @@ static void drawBatteryRegion(u8 *const buf, const bool draw, const u8 level)
 	u32 cx = textX;
 	for(u32 i = 0; i < numLen; i++)
 	{
-		const u8 *const glyph = g_digitFont[numStr[i] - '0'];
-		for(u32 dy = 0; dy < 5; dy++)
-			for(u32 dx = 0; dx < 3; dx++)
-				if(glyph[dy] & (4 >> dx))
-					setPixelTiled(buf, cx + dx, textY + dy, 255, 255, 255);
+		drawGlyph3x5(buf, cx, textY, g_digitFont[numStr[i] - '0']);
 		cx += 4;
 	}
-	for(u32 dy = 0; dy < 5; dy++)
-		for(u32 dx = 0; dx < 3; dx++)
-			if(percentGlyph[dy] & (4 >> dx))
-				setPixelTiled(buf, cx + dx, textY + dy, 255, 255, 255);
+	drawGlyph3x5(buf, cx, textY, percentGlyph);
+
+	// Time text: HH:MM, centered under the battery percentage.
+	const u8 hour = (td->hour / 16 * 10) + (td->hour % 16);
+	const u8 min = (td->min / 16 * 10) + (td->min % 16);
+	static const u8 colonGlyph[5] = {0x0, 0x2, 0x0, 0x2, 0x0};
+	const u32 timeY = textY + 6;
+	u32 timeX = BATT_BODY_X + (BATT_BODY_W / 2) - 8;
+	drawGlyph3x5(buf, timeX, timeY, g_digitFont[hour / 10]); timeX += 4;
+	drawGlyph3x5(buf, timeX, timeY, g_digitFont[hour % 10]); timeX += 4;
+	drawGlyph3x5(buf, timeX, timeY, colonGlyph);            timeX += 2;
+	drawGlyph3x5(buf, timeX, timeY, g_digitFont[min / 10]);  timeX += 4;
+	drawGlyph3x5(buf, timeX, timeY, g_digitFont[min % 10]);
 
 flush:
 	// Flush affected render buffer tiles from cache.
@@ -552,6 +557,7 @@ static void gbaGfxHandler(void *args)
 			}
 
 			static u8 batteryLevel = 0xFF;
+			static RtcTimeDate timeDate = {0};
 			static u32 frameCount = 0;
 			if(g_showBattery)
 			{
@@ -561,14 +567,15 @@ static void gbaGfxHandler(void *args)
 				{
 					frameCount = 0;
 					batteryLevel = MCU_getBatteryLevel();
+					MCU_getRtcTimeDate(&timeDate);
 				}
 
-				drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, true, batteryLevel);
+				drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, true, batteryLevel, &timeDate);
 			}
 			else if(toggled)
 			{
 				// Just toggled off — clear the region.
-				drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, false, 0);
+				drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, false, 0, NULL);
 				frameCount = 0;
 			}
 
@@ -631,13 +638,13 @@ static KHandle setupFrameCapture(const u8 scaler, const bool colorCorrectionEnab
 
 KHandle OAF_videoInit(void)
 {
-	// Don't force black on the bottom screen.
-	GFX_setForceBlack(false, false);
-
-	// Turn off the backlight on the bottom screen by default.
-	// It can be toggled on later during gameplay.
+#ifdef NDEBUG
+	// Force black and turn the backlight off on the bottom screen.
+	// Don't turn the backlight off on 2DS (1 panel).
+	GFX_setForceBlack(false, true);
 	if(MCU_getSystemModel() != SYS_MODEL_2DS)
 		GFX_powerOffBacklight(GFX_BL_BOT);
+#endif
 
 	// Initialize frame capture.
 	const u8 scaler = g_oafConfig.scaler;
@@ -693,7 +700,11 @@ KHandle OAF_videoInit(void)
 	// Initialize battery indicator from config.
 	g_showBattery = g_oafConfig.showBattery;
 	if(g_showBattery)
-		drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, true, MCU_getBatteryLevel());
+	{
+		RtcTimeDate td;
+		MCU_getRtcTimeDate(&td);
+		drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, true, MCU_getBatteryLevel(), &td);
+	}
 
 	return frameReadyEvent;
 }
