@@ -22,4 +22,6 @@
 
 
 KHandle OAF_videoInit(void);
+bool OAF_videoGetBatteryOverlay(void);
+void OAF_videoSetBatteryOverlay(bool show);
 void OAF_videoExit(void);

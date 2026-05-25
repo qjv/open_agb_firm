@@ -69,21 +69,27 @@ int main(void)
 	consoleInit(GFX_LCD_BOT, NULL);
 	//CODEC_init();
 
-	if(res == RES_OK && (res = oafInitAndRun()) == RES_OK)
+	if(res == RES_OK)
 	{
-		while(1)
+		OafAction action = OAF_ACTION_NONE;
+		while((res = oafInitAndRun()) == RES_OK)
 		{
-			hidScanInput();
-			const u32 extraKeys = hidGetExtraKeys(KEY_SHELL);
-			if(extraKeys & (KEY_POWER_HELD | KEY_POWER)) break;
-			if((extraKeys & KEY_SHELL) || GPIO_read(GPIO_1_SHELL)) handleLidSleep();
+			action = OAF_ACTION_NONE;
+			while(action == OAF_ACTION_NONE)
+			{
+				hidScanInput();
+				const u32 extraKeys = hidGetExtraKeys(KEY_SHELL);
+				if(extraKeys & (KEY_POWER_HELD | KEY_POWER)) break;
+				if((extraKeys & KEY_SHELL) || GPIO_read(GPIO_1_SHELL)) handleLidSleep();
 
-			oafUpdate();
+				action = oafUpdate();
+			}
+
+			oafFinish();
+			if(action != OAF_ACTION_RESTART) break;
 		}
-
-		oafFinish();
 	}
-	else printErrorWaitInput(res, 0);
+	if(res != RES_OK) printErrorWaitInput(res, 0);
 
 	CODEC_deinit();
 	GFX_deinit();

@@ -29,6 +29,7 @@
 #include "drivers/gfx.h"
 #include "arm11/drivers/hid.h"
 #include "fsutil.h"
+#include "arm11/open_agb_firm.h"
 #include "arm11/filebrowser.h"
 #include "arm11/config.h"
 #include "arm11/save_type.h"
@@ -43,6 +44,9 @@
 
 
 static KHandle g_frameReadyEvent = 0;
+static u16 g_gameInputSelect = 0;
+static bool g_menuOpen = false;
+static u8 g_menuCursor = 0;
 
 
 
@@ -339,6 +343,7 @@ Result oafInitAndRun(void)
 				for(unsigned i = 0; i < 10; i++)
 					if(maps[i] != 0) overrides |= 1u<<i;
 				LGY11_selectInput(overrides);
+				g_gameInputSelect = overrides;
 
 				// Sync LgyCap start with LCD VBlank.
 				GFX_waitForVBlank0();
@@ -353,10 +358,136 @@ Result oafInitAndRun(void)
 	return res;
 }
 
-void oafUpdate(void)
+static void closeMenu(void)
+{
+	g_menuOpen = false;
+	consoleClear();
+#ifdef NDEBUG
+	GFX_setForceBlack(false, true);
+	if(MCU_getSystemModel() != SYS_MODEL_2DS)
+		GFX_powerOffBacklight(GFX_BL_BOT);
+#endif
+	LGY11_setInputState(0);
+	LGY11_selectInput(g_gameInputSelect);
+}
+
+static void drawMenu(void)
+{
+	consoleClear();
+	ee_printf("== open_agb_firm ==\n\n"
+	          "%c Resume\n"
+	          "%c Battery/time: %s\n"
+	          "%c Brightness: %u\n"
+	          "%c Pick another game\n"
+	          "%c Power off\n\n"
+	          "A: Select  B: Close\n"
+	          "Up/Down: Move  Left/Right: Brightness",
+	          g_menuCursor == 0 ? '>' : ' ',
+	          g_menuCursor == 1 ? '>' : ' ', OAF_videoGetBatteryOverlay() ? "on" : "off",
+	          g_menuCursor == 2 ? '>' : ' ', g_oafConfig.backlight,
+	          g_menuCursor == 3 ? '>' : ' ',
+	          g_menuCursor == 4 ? '>' : ' ');
+	GFX_flushBuffers();
+}
+
+static void openMenu(void)
+{
+	g_menuOpen = true;
+	g_menuCursor = 0;
+	GFX_setForceBlack(false, false);
+	GFX_powerOnBacklight(GFX_BL_BOT);
+	LGY11_setInputState(0);
+	LGY11_selectInput(0x3FFu);
+	drawMenu();
+}
+
+static OafAction updateMenu(const u32 kDown)
+{
+	if(kDown & KEY_B)
+	{
+		closeMenu();
+		return OAF_ACTION_NONE;
+	}
+
+	if(kDown & KEY_DUP)
+	{
+		g_menuCursor = (g_menuCursor == 0 ? 4 : g_menuCursor - 1);
+		drawMenu();
+	}
+	else if(kDown & KEY_DDOWN)
+	{
+		g_menuCursor = (g_menuCursor == 4 ? 0 : g_menuCursor + 1);
+		drawMenu();
+	}
+
+	if(kDown & KEY_DLEFT)
+	{
+		if(g_menuCursor == 2)
+		{
+			changeBacklight(-g_oafConfig.backlightSteps);
+			drawMenu();
+		}
+	}
+	else if(kDown & KEY_DRIGHT)
+	{
+		if(g_menuCursor == 2)
+		{
+			changeBacklight(g_oafConfig.backlightSteps);
+			drawMenu();
+		}
+	}
+
+	if(!(kDown & KEY_A)) return OAF_ACTION_NONE;
+
+	switch(g_menuCursor)
+	{
+		case 0:
+			closeMenu();
+			break;
+
+		case 1:
+			OAF_videoSetBatteryOverlay(!OAF_videoGetBatteryOverlay());
+			drawMenu();
+			break;
+
+		case 2:
+			changeBacklight(g_oafConfig.backlightSteps);
+			drawMenu();
+			break;
+
+		case 3:
+			closeMenu();
+			return OAF_ACTION_RESTART;
+
+		case 4:
+			return OAF_ACTION_POWER_OFF;
+	}
+
+	return OAF_ACTION_NONE;
+}
+
+OafAction oafUpdate(void)
 {
 	const u32 *const maps = g_oafConfig.buttonMaps;
 	const u32 kHeld = hidKeysHeld();
+	const u32 kDown = hidKeysDown();
+
+	if((kHeld & (KEY_X | KEY_START)) == (KEY_X | KEY_START) &&
+	   (kDown & (KEY_X | KEY_START)) != 0)
+	{
+		if(g_menuOpen) closeMenu();
+		else           openMenu();
+	}
+
+	if(g_menuOpen)
+	{
+		const OafAction action = updateMenu(kDown);
+		CODEC_runHeadphoneDetection();
+		waitForEvent(g_frameReadyEvent);
+		clearEvent(g_frameReadyEvent);
+		return action;
+	}
+
 	u16 pressed = 0;
 	for(unsigned i = 0; i < 10; i++)
 	{
@@ -369,6 +500,8 @@ void oafUpdate(void)
 	updateBacklight();
 	waitForEvent(g_frameReadyEvent);
 	clearEvent(g_frameReadyEvent);
+
+	return OAF_ACTION_NONE;
 }
 
 void oafFinish(void)
@@ -376,5 +509,7 @@ void oafFinish(void)
 	// frameReadyEvent deleted by this function.
 	OAF_videoExit();
 	g_frameReadyEvent = 0;
+	g_gameInputSelect = 0;
+	g_menuOpen = false;
 	LGY11_deinit();
 }

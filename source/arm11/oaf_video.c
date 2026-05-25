@@ -43,6 +43,7 @@
 
 // Battery indicator state. Initialized from g_oafConfig.showBattery in OAF_videoInit().
 static bool g_showBattery = false;
+static bool g_clearBatteryRegion = false;
 
 static KHandle g_convFinishedEvent = 0;
 static const u32 g_topLcdCurveCorrect[73] =
@@ -559,6 +560,13 @@ static void gbaGfxHandler(void *args)
 			static u8 batteryLevel = 0xFF;
 			static RtcTimeDate timeDate = {0};
 			static u32 frameCount = 0;
+			if(g_clearBatteryRegion)
+			{
+				drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, false, 0, NULL);
+				g_clearBatteryRegion = false;
+				frameCount = 0;
+			}
+
 			if(g_showBattery)
 			{
 				// Refresh battery level roughly every 2 seconds, but redraw every frame
@@ -707,6 +715,18 @@ KHandle OAF_videoInit(void)
 	}
 
 	return frameReadyEvent;
+}
+
+bool OAF_videoGetBatteryOverlay(void)
+{
+	return g_showBattery;
+}
+
+void OAF_videoSetBatteryOverlay(const bool show)
+{
+	if(g_showBattery == show) return;
+	g_showBattery = show;
+	if(!show) g_clearBatteryRegion = true;
 }
 
 void OAF_videoExit(void)
