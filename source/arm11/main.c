@@ -35,6 +35,13 @@
 
 static void handleLidSleep(void)
 {
+	Lgy11 *const lgy11 = getLgy11Regs();
+	const u16 oldPadSel = lgy11->pad_sel;
+
+	// Override all GBA buttons as unpressed while the lid is closed.
+	LGY11_setInputState(0);
+	lgy11->pad_sel = oldPadSel | 0x3FFu;
+
 	CODEC_setVolumeOverride(-128);
 	LGYCAP_stop(LGYCAP_DEV_TOP);
 	GFX_powerOffBacklight(GFX_BL_BOTH);
@@ -47,9 +54,11 @@ static void handleLidSleep(void)
 	GFX_powerOnBacklight(GFX_BL_BOTH);
 	LGYCAP_start(LGYCAP_DEV_TOP);
 	CODEC_setVolumeOverride(g_oafConfig.volume);
+	LGY11_setInputState(0);
+	lgy11->pad_sel = oldPadSel;
 
 	REG_HID_PADCNT = 0;
-	getLgy11Regs()->sleep |= BIT(0);
+	lgy11->sleep |= BIT(0);
 }
 
 int main(void)
