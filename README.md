@@ -14,6 +14,15 @@ open_agb_firm is also a complete and better alternative to GBA VC injects (AGB_F
 
 Unlike AGB_FIRM open_agb_firm is not affected by the famous bug where the video output wraps around leaving garbled lines at the bottom of the screen. SD cluster size doesn't matter.
 
+## Fork Changes
+This fork adds a bottom-screen runtime menu, opened with SELECT+touch screen, for changing common options while a game is running. The menu covers screenshot capture, the top-screen battery/time overlay, brightness, audio volume override, input redirects, configurable hotkeys, RTC date/time adjustment, startup ROM/folder selection, reboot, and power off.
+
+Gameplay overlay behavior is expanded with optional battery runtime estimates, outlined overlay text, startup ROM-name toasts, hotkey feedback toasts, brightness OSD, and low-battery charge warnings.
+
+Input handling now supports optional runtime-controlled rebinds, Circle-Pad-to-D-Pad mapping with a deadzone, C-Stick/ZL/ZR/HOME/TOUCH sources, and disabled-by-default hotkeys that can be configured in `config.ini` or from the runtime menu.
+
+Other changes include a redesigned file browser with folder selection support, temporary RTC adjustment/restoration for RTC games, screenshot capture driven from the video thread, a hard AGB restart action, and lid-sleep/backlight handling updates.
+
 ## Disclaimer
 open_agb_firm is currently in beta. While open_agb_firm is relatively stable and safe to use, some quirks that have not been fixed. See [Known Issues](#known-issues) for more information.
 
@@ -29,19 +38,9 @@ Additionally, we are not responsible for any damage that may occur to your syste
 ## Controls
 A/B/L/R/START/SELECT - GBA buttons, respectively
 
-SELECT+Y - Dump hardware frame output to `/3ds/open_agb_firm/screenshots/YYYY_MM_DD_HH_MM_SS.bmp`
-* The file name is the current date and time from your real-time clock.
-* If the screen output freezes, press HOME to fix it. This is a hard to track down bug that will be fixed.
+SELECT+touch screen - Open the bottom-screen runtime menu.
 
-SELECT+X - Toggle the top-screen battery indicator.
-
-X+START - Open the bottom-screen runtime menu.
-
-X+UP/DOWN - Adjust screen brightness up or down by `backlightSteps` units.
-
-X+LEFT - Turn off LCD backlight.
-
-X+RIGHT - Turn on LCD backlight.
+Runtime menu actions include screenshot capture, battery/time overlay, brightness, manual volume override, RTC date/time adjustment, configurable hotkeys, reboot, and power off. Hotkeys default to disabled and can be assigned from the runtime menu.
 
 Hold the X button while launching a game to skip applying patches (if present)
 
@@ -57,7 +56,7 @@ General settings.
 * Default: `64`
 * Possible values:
   * Old 3DS: `20`-`117`
-  * New 3DS: `16`-`142`
+  * New 3DS: `20`-`142`
 * Values ≤`64` are recommended.
 * Hardware calibration from your CTRNAND is required to get the correct brightness for both LCDs.
 
@@ -73,7 +72,28 @@ General settings.
 `bool useSavesFolder` - Use `/3ds/open_agb_firm/saves` for save files instead of the ROM directory.
 * Default: `true`
 
+### Overlay
+Top-screen gameplay overlay settings.
+
 `bool showBattery` - Show the top-screen battery and time indicator during gameplay.
+* Default: `true`
+
+`bool showBatteryEstimate` - Show the battery runtime estimate.
+* Default: `true`
+
+`bool overlayOutline` - Draw a simple black outline behind overlay text.
+* Default: `true`
+
+`bool showRomName` - Show the ROM name briefly after startup.
+* Default: `true`
+
+`bool showHotkeyFeedback` - Show short feedback text after hotkey actions.
+* Default: `true`
+
+`bool showBrightnessOsd` - Show the brightness slider overlay when changing brightness.
+* Default: `true`
+
+`bool showChargeWarning` - Show the low-battery charge warning.
 * Default: `true`
 
 ### Video
@@ -119,11 +139,21 @@ Audio settings.
 * Default: `127`
 
 ### Input
-Input settings. Each entry allows one or multiple buttons. Buttons are separated by a `,` without spaces.  
-Allowed buttons are `A B SELECT START RIGHT LEFT UP DOWN R L X Y TOUCH CP_RIGHT CP_LEFT CP_UP CP_DOWN`.  
-TOUCH reacts to all touchscreen presses. The CP in front is short for Circle-Pad.
+Input settings. Each entry allows one or multiple buttons. Buttons are separated by a `,` without spaces.<br>
+Allowed buttons are `A B SELECT START RIGHT LEFT UP DOWN R L X Y TOUCH ZL ZR HOME CS_RIGHT CS_LEFT CS_UP CS_DOWN CP_RIGHT CP_LEFT CP_UP CP_DOWN`.<br>
+TOUCH reacts to all touchscreen presses. The CP in front is short for Circle-Pad and CS is short for C-Stick.
 
 Note that button mappings can cause input lag of up to 1 frame depending on when the game reads inputs. For this reason the default mapping of the Circle-Pad to D-Pad is no longer provided.
+The runtime menu shows rebinds as input-source redirects, for example `TOUCH -> A`. Redirects created there keep the normal GBA button working as well.
+
+`bool inputRebinds` - Apply the input rebinds below. Saved mappings remain in the config when disabled.
+* Default: `false`
+
+`bool circlePadDpad` - Map Circle-Pad directions to the GBA D-Pad. This may add up to 1 frame of input delay.
+* Default: `false`
+
+`u16 circlePadDeadzone` - Circle-Pad axis threshold for generating D-Pad input when `circlePadDpad=true`.
+* Default: `220`
 
 `A` - Button map for the A button.
 * Default: `none`
@@ -155,13 +185,40 @@ Note that button mappings can cause input lag of up to 1 frame depending on when
 `L` - Button map for the L button.
 * Default: `none`
 
-Example which maps the D-Pad and Circle-Pad to the GBA D-Pad:
+### Hotkeys
+Runtime shortcut settings. Each entry allows one or multiple buttons, separated by a `,` without spaces. Hotkeys are disabled by default and can be changed from the bottom-screen runtime menu.
+
+`screenshot` - Dump hardware frame output to `/3ds/open_agb_firm/screenshots/YYYY_MM_DD_HH_MM_SS.bmp`.
+* Default: `none`
+
+`battery` - Toggle the top-screen battery/time overlay.
+* Default: `none`
+
+`brightnessUp` - Increase screen brightness by `backlightSteps` units.
+* Default: `none`
+
+`brightnessDown` - Decrease screen brightness by `backlightSteps` units.
+* Default: `none`
+
+`backlightOn` - Turn on LCD backlight.
+* Default: `none`
+
+`backlightOff` - Turn off LCD backlight.
+* Default: `none`
+
+`timePlus12h` - Move RTC forward by 12 hours during runtime.
+* Default: `none`
+
+`timeMinus12h` - Move RTC backward by 12 hours during runtime.
+* Default: `none`
+
+`hardAgbRestart` - Restart the AGB session without rebooting the console.
+* Default: `L,R,SELECT,START,TOUCH`
+
+Example which enables Circle-Pad movement while keeping the D-Pad active:
 ```
 [input]
-RIGHT=RIGHT,CP_RIGHT
-LEFT=LEFT,CP_LEFT
-UP=UP,CP_UP
-DOWN=DOWN,CP_DOWN
+circlePadDpad=true
 ```
 
 ### Game
@@ -207,7 +264,6 @@ open_agb_firm supports automatically applying IPS and UPS patches. To use a patc
 ## Known Issues
 This section is reserved for a listing of known issues. At present only this remains:
 * Sleep mode is not fully implemented.
-* Using SELECT+Y to dump screen output to a file can freeze the screen output sometimes.
 * Save type autodetection may still fail for certain games using EEPROM.
 * Lack of settings.
 * No cheats and other enhancements.

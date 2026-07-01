@@ -43,7 +43,10 @@ static void handleLidSleep(void)
 	lgy11->pad_sel = oldPadSel | 0x3FFu;
 
 	CODEC_setVolumeOverride(-128);
+	CODEC_deinit();
 	LGYCAP_stop(LGYCAP_DEV_TOP);
+	// Keep GPU/VRAM state intact; full GFX_sleep() is risky in AGB legacy mode.
+	GFX_setForceBlack(true, true);
 	GFX_powerOffBacklight(GFX_BL_BOTH);
 	MCU_setPowerLedPattern(MCU_PWR_LED_SLEEP);
 
@@ -51,8 +54,11 @@ static void handleLidSleep(void)
 		__wfi();
 
 	MCU_setPowerLedPattern(MCU_PWR_LED_AUTO);
-	GFX_powerOnBacklight(GFX_BL_BOTH);
+	GFX_setForceBlack(false, true);
+	GFX_powerOnBacklight(MCU_getSystemModel() != SYS_MODEL_2DS ? GFX_BL_TOP : GFX_BL_BOT);
 	LGYCAP_start(LGYCAP_DEV_TOP);
+	CODEC_wakeup();
+	CODEC_setAudioOutput(g_oafConfig.audioOut);
 	CODEC_setVolumeOverride(g_oafConfig.volume);
 	LGY11_setInputState(0);
 	lgy11->pad_sel = oldPadSel;
@@ -71,9 +77,13 @@ int main(void)
 
 	if(res == RES_OK)
 	{
-		OafAction action = OAF_ACTION_NONE;
-		if((res = oafInitAndRun()) == RES_OK)
+		OafAction action;
+		do
 		{
+			action = OAF_ACTION_NONE;
+			res = oafInitAndRun();
+			if(res != RES_OK) break;
+
 			while(action == OAF_ACTION_NONE)
 			{
 				hidScanInput();
@@ -85,8 +95,9 @@ int main(void)
 			}
 
 			oafFinish();
-			if(action == OAF_ACTION_REBOOT) power_reboot();
-		}
+		} while(action == OAF_ACTION_HARD_AGB_RESTART);
+
+		if(action == OAF_ACTION_REBOOT) power_reboot();
 	}
 	if(res != RES_OK) printErrorWaitInput(res, 0);
 

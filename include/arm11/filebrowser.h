@@ -18,6 +18,7 @@
  *   along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "types.h"
 #include "error_codes.h"
 
 
@@ -27,6 +28,7 @@ extern "C"
 {
 #endif
 
+Result browseFilesEx(const char *const basePath, char selected[512], bool selectFolder);
 Result browseFiles(const char *const basePath, char selected[512]);
 
 #ifdef __cplusplus
