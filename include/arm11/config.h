@@ -30,6 +30,7 @@ extern "C"
 #define OAF_WORK_DIR        "sdmc:/3ds/open_agb_firm"
 #define OAF_SAVE_DIR        "saves"       // Relative to work dir.
 #define OAF_SCREENSHOT_DIR  "screenshots" // Relative to work dir.
+#define OAF_GUIDE_DIR       "guides"      // Relative to work dir.
 
 #define OAF_BUTTON_HOME     BIT(16)       // Internal pseudo button for MCU HOME.
 

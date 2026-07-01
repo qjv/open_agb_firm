@@ -56,8 +56,32 @@ static u16 g_bindHoldFrames = 0;
 static bool g_topBacklightOn = true;
 static u32 g_prevExtendedKeys = 0;
 static char g_gameConfigPath[512] = {0};
+static char g_guidePath[512] = {0};
+static char g_preferredGuideName[256] = {0};
 static u32 g_menuDrawRow = 6;
 static s32 g_rtcOffsetMinutes = 0;
+static bool g_guideOpen = false;
+static bool g_guideTouchLock = false;
+static char *g_guideText = NULL;
+static u32 g_guideScroll = 0;
+static u32 g_guideLineCount = 0;
+static u32 g_guideFileCount = 0;
+static u32 g_guideFileIndex = 0;
+
+#define GUIDE_MAX_SIZE   (32768u)
+#define GUIDE_MAX_LINES  (1024u)
+#define GUIDE_MAX_FILES  (128u)
+#define GUIDE_VIEW_ROWS  (15u)
+#define GUIDE_TEXT_COLS  (46u)
+
+typedef struct
+{
+	char *ptr;
+	u8 len;
+} GuideLine;
+
+static GuideLine g_guideLines[GUIDE_MAX_LINES];
+static char g_guideFiles[GUIDE_MAX_FILES][256];
 
 enum
 {
@@ -736,6 +760,178 @@ static void saveFolderPath(const char *const path)
 	fsQuickWrite("lastdir.txt", path, strlen(path) + 1);
 }
 
+static void unloadGuide(void);
+
+static int guideFileCompare(const void *a, const void *b)
+{
+	return strcmp((const char*)a, (const char*)b);
+}
+
+static bool isGuideFileName(const char *const name)
+{
+	if(name == NULL || name[0] == '.') return false;
+
+	const size_t len = strlen(name);
+	if(len <= 4) return false;
+
+	const char *const ext = name + len - 4;
+	return (ext[0] == '.') &&
+	       (ext[1] == 't' || ext[1] == 'T') &&
+	       (ext[2] == 'x' || ext[2] == 'X') &&
+	       (ext[3] == 't' || ext[3] == 'T');
+}
+
+static Result scanGuides(void)
+{
+	unloadGuide();
+	g_guideFileCount = 0;
+	g_guideFileIndex = 0;
+	g_guidePath[0] = '\0';
+
+	FILINFO *const fis = (FILINFO*)malloc(sizeof(FILINFO) * 8);
+	if(fis == NULL) return RES_OUT_OF_MEM;
+
+	Result res;
+	DHandle dh;
+	if((res = fOpenDir(&dh, OAF_GUIDE_DIR)) == RES_OK)
+	{
+		u32 read;
+		do
+		{
+			if((res = fReadDir(dh, fis, 8, &read)) != RES_OK) break;
+			for(u32 i = 0; i < read && g_guideFileCount < GUIDE_MAX_FILES; i++)
+			{
+				if((fis[i].fattrib & AM_DIR) || !isGuideFileName(fis[i].fname)) continue;
+				safeStrcpy(g_guideFiles[g_guideFileCount++], fis[i].fname, sizeof(g_guideFiles[0]));
+			}
+		} while(read == 8 && g_guideFileCount < GUIDE_MAX_FILES);
+
+		fCloseDir(dh);
+	}
+
+	free(fis);
+
+	qsort(g_guideFiles, g_guideFileCount, sizeof(g_guideFiles[0]), guideFileCompare);
+	for(u32 i = 0; i < g_guideFileCount; i++)
+	{
+		if(strcmp(g_guideFiles[i], g_preferredGuideName) == 0)
+		{
+			g_guideFileIndex = i;
+			break;
+		}
+	}
+
+	if(g_guideFileCount > 0)
+		ee_snprintf(g_guidePath, sizeof(g_guidePath), OAF_GUIDE_DIR "/%s", g_guideFiles[g_guideFileIndex]);
+
+	return res;
+}
+
+static void updateGuidePathFromIndex(void)
+{
+	unloadGuide();
+	if(g_guideFileCount == 0) g_guidePath[0] = '\0';
+	else ee_snprintf(g_guidePath, sizeof(g_guidePath), OAF_GUIDE_DIR "/%s", g_guideFiles[g_guideFileIndex]);
+}
+
+static void setPreferredGuideForRom(const char *const romPath)
+{
+	g_preferredGuideName[0] = '\0';
+	if(romPath == NULL || *romPath == '\0') return;
+
+	const char *name = strrchr(romPath, '/');
+	name = (name == NULL ? romPath : name + 1);
+
+	char base[256];
+	safeStrcpy(base, name, sizeof(base));
+	char *dot = strrchr(base, '.');
+	if(dot != NULL) strcpy(dot, ".txt");
+	else            strcat(base, ".txt");
+	safeStrcpy(g_preferredGuideName, base, sizeof(g_preferredGuideName));
+}
+
+static void unloadGuide(void)
+{
+	free(g_guideText);
+	g_guideText = NULL;
+	g_guideLineCount = 0;
+	g_guideScroll = 0;
+}
+
+static void addGuideLine(char *const ptr, const u8 len)
+{
+	if(g_guideLineCount >= GUIDE_MAX_LINES) return;
+	g_guideLines[g_guideLineCount].ptr = ptr;
+	g_guideLines[g_guideLineCount].len = len;
+	g_guideLineCount++;
+}
+
+static void indexGuideText(void)
+{
+	g_guideLineCount = 0;
+	if(g_guideText == NULL) return;
+
+	char *line = g_guideText;
+	while(*line != '\0' && g_guideLineCount < GUIDE_MAX_LINES)
+	{
+		char *next = strpbrk(line, "\r\n");
+		if(next != NULL)
+		{
+			*next++ = '\0';
+			if(next[-1] == '\r' && *next == '\n') *next++ = '\0';
+		}
+
+		const u32 len = strlen(line);
+		if(len == 0)
+		{
+			addGuideLine(line, 0);
+		}
+		else
+		{
+			for(u32 off = 0; off < len && g_guideLineCount < GUIDE_MAX_LINES; off += GUIDE_TEXT_COLS)
+			{
+				const u32 remaining = len - off;
+				addGuideLine(line + off, (u8)(remaining > GUIDE_TEXT_COLS ? GUIDE_TEXT_COLS : remaining));
+			}
+		}
+
+		if(next == NULL) break;
+		line = next;
+	}
+}
+
+static Result loadGuide(void)
+{
+	if(g_guideText != NULL) return RES_OK;
+	if(g_guidePath[0] == '\0') return RES_FR_NO_FILE;
+
+	FHandle f;
+	Result res = fOpen(&f, g_guidePath, FA_OPEN_EXISTING | FA_READ);
+	if(res != RES_OK) return res;
+
+	u32 size = fSize(f);
+	if(size > GUIDE_MAX_SIZE) size = GUIDE_MAX_SIZE;
+	g_guideText = (char*)calloc(size + 1, 1);
+	if(g_guideText == NULL)
+	{
+		fClose(f);
+		return RES_OUT_OF_MEM;
+	}
+
+	u32 read = 0;
+	res = fRead(f, g_guideText, size, &read);
+	fClose(f);
+	if(res != RES_OK)
+	{
+		unloadGuide();
+		return res;
+	}
+
+	g_guideText[read] = '\0';
+	indexGuideText();
+	return RES_OK;
+}
+
 static void chooseStartupRom(void)
 {
 	char base[512];
@@ -786,7 +982,7 @@ static u8 menuMaxCursor(void)
 {
 	switch(g_menuPage)
 	{
-		case MENU_PAGE_MAIN:     return 12;
+		case MENU_PAGE_MAIN:     return 13;
 		case MENU_PAGE_GENERAL:  return 7;
 		case MENU_PAGE_OVERLAY:  return 6;
 		case MENU_PAGE_VIDEO:    return 4;
@@ -1243,6 +1439,10 @@ Result oafParseConfigEarly(void)
 		res = fMkdir(OAF_SCREENSHOT_DIR);
 		if(res != RES_OK && res != RES_FR_EXIST) break;
 
+		// Create guides folder.
+		res = fMkdir(OAF_GUIDE_DIR);
+		if(res != RES_OK && res != RES_FR_EXIST) break;
+
 		// Parse the config.
 		res = parseOafConfig("config.ini", &g_oafConfig, true);
 	} while(0);
@@ -1274,6 +1474,7 @@ Result oafInitAndRun(void)
 			char *const romFilePath = (char*)calloc(strlen(filePath)+1, 1);
 			if(romFilePath == NULL) { res = RES_OUT_OF_MEM; break; }
 			strcpy(romFilePath, filePath);
+			setPreferredGuideForRom(romFilePath);
 
 			// Load the ROM file.
 			u32 romSize;
@@ -1406,6 +1607,126 @@ static void menuFooter(const char *const hint)
 	uiCenter(23, UI_FG_DIM, UI_PANEL_DARK, "--------------------------------");
 }
 
+static const char *guideTitle(void)
+{
+	if(g_guideFileCount == 0) return "NO GUIDE";
+	return g_guideFiles[g_guideFileIndex];
+}
+
+static void drawGuide(void)
+{
+	consoleClear();
+	for(u32 row = 1; row <= 24; row++) uiFill(row, UI_BG);
+	uiFill(1, UI_PANEL_DARK);
+	uiFill(2, UI_PANEL_DARK);
+	uiFill(3, UI_ACCENT);
+	uiCenter(1, UI_FG_DIM, UI_PANEL_DARK, "GUIDE");
+	uiCenter(2, UI_FG, UI_PANEL_DARK, guideTitle());
+	uiCenter(3, UI_FG_DIM, UI_ACCENT, "--------------------------------");
+
+	if(g_guideFileCount == 0)
+	{
+		uiCenter(10, UI_FG, UI_BG, "NO .TXT GUIDES FOUND");
+		uiCenter(12, UI_FG_DIM, UI_BG, "/3DS/OPEN_AGB_FIRM/GUIDES");
+	}
+	else if(loadGuide() != RES_OK || g_guideLineCount == 0)
+	{
+		uiCenter(10, UI_FG, UI_BG, "GUIDE COULD NOT BE LOADED");
+	}
+	else
+	{
+		const u32 maxScroll = (g_guideLineCount > GUIDE_VIEW_ROWS ? g_guideLineCount - GUIDE_VIEW_ROWS : 0);
+		if(g_guideScroll > maxScroll) g_guideScroll = maxScroll;
+
+		for(u32 i = 0; i < GUIDE_VIEW_ROWS; i++)
+		{
+			const u32 lineIdx = g_guideScroll + i;
+			if(lineIdx >= g_guideLineCount) break;
+
+			uiFill(5 + i, UI_BG);
+			uiMove(5 + i, 3);
+			ee_printf(UI_BG UI_FG "%.*s" UI_RESET, g_guideLines[lineIdx].len, g_guideLines[lineIdx].ptr);
+		}
+
+		char pos[32];
+		ee_snprintf(pos, sizeof(pos), "%lu/%lu", (unsigned long)(g_guideScroll + 1),
+		            (unsigned long)g_guideLineCount);
+		uiCenter(20, UI_FG_DIM, UI_BG, pos);
+	}
+
+	uiFill(22, UI_PANEL_DARK);
+	uiFill(23, UI_PANEL_DARK);
+	uiChip(22, 3, UI_PANEL_DARK, UI_FG_DIM, "< GUIDE");
+	uiChip(22, 21, UI_PANEL_DARK, UI_FG_DIM, "CLOSE");
+	uiChip(22, 39, UI_PANEL_DARK, UI_FG_DIM, "GUIDE >");
+	uiCenter(23, UI_FG_DIM, UI_PANEL_DARK, "TOUCH LEFT/RIGHT TEXT TO SCROLL");
+	GFX_flushBuffers();
+}
+
+static void closeGuide(void)
+{
+	g_guideOpen = false;
+	g_guideTouchLock = true;
+	consoleClear();
+#ifdef NDEBUG
+	GFX_setForceBlack(false, true);
+	if(MCU_getSystemModel() != SYS_MODEL_2DS)
+		GFX_powerOffBacklight(GFX_BL_BOT);
+#endif
+}
+
+static void openGuide(void)
+{
+	scanGuides();
+	g_guideOpen = true;
+	g_guideScroll = 0;
+	GFX_setForceBlack(false, false);
+	GFX_powerOnBacklight(GFX_BL_BOT);
+	drawGuide();
+}
+
+static void switchGuide(const bool next)
+{
+	if(g_guideFileCount <= 1) return;
+	if(next) g_guideFileIndex = (g_guideFileIndex + 1) % g_guideFileCount;
+	else     g_guideFileIndex = (g_guideFileIndex == 0 ? g_guideFileCount - 1 : g_guideFileIndex - 1);
+	updateGuidePathFromIndex();
+	drawGuide();
+}
+
+static void scrollGuide(const bool down)
+{
+	const u32 maxScroll = (g_guideLineCount > GUIDE_VIEW_ROWS ? g_guideLineCount - GUIDE_VIEW_ROWS : 0);
+	if(down)
+	{
+		g_guideScroll += GUIDE_VIEW_ROWS;
+		if(g_guideScroll > maxScroll) g_guideScroll = maxScroll;
+	}
+	else
+	{
+		if(g_guideScroll > GUIDE_VIEW_ROWS) g_guideScroll -= GUIDE_VIEW_ROWS;
+		else                               g_guideScroll = 0;
+	}
+	drawGuide();
+}
+
+static void updateGuide(const u32 kDown)
+{
+	if((kDown & KEY_TOUCH) == 0) return;
+
+	const TouchPos *const touch = hidGetTouchPosPtr();
+	if(touch->y >= 200)
+	{
+		if(touch->x < 110)      switchGuide(false);
+		else if(touch->x > 210) switchGuide(true);
+		else                    closeGuide();
+	}
+	else
+	{
+		scrollGuide(touch->x >= 160);
+	}
+}
+
 static void menuRowAt(const u32 row, const bool selected, const char *const label, const char *const value)
 {
 	const char *const bg = selected ? UI_GREEN : UI_BG;
@@ -1483,8 +1804,8 @@ static void drawMenuCursorRow(const u8 cursor, const bool selected)
 		{
 			static const char *const labels[] =
 			{
-				"Resume", "Screenshot", "System", "Overlay", "Picture", "Sound",
-				"Controls", "Hotkeys", "Clock", "Cartridge", "Boot", "Reboot 3DS", "Power off"
+				"Resume", "Screenshot", "Guide", "System", "Overlay", "Picture",
+				"Sound", "Controls", "Hotkeys", "Clock", "Cartridge", "Boot", "Reboot 3DS", "Power off"
 			};
 			menuRowAt(row, selected, labels[cursor], NULL);
 			break;
@@ -1759,17 +2080,18 @@ static void drawMenu(void)
 		menuHeader("MAIN MENU");
 		menuRow(g_menuCursor == 0, "Resume", NULL);
 		menuRow(g_menuCursor == 1, "Screenshot", NULL);
-		menuRow(g_menuCursor == 2, "System", NULL);
-		menuRow(g_menuCursor == 3, "Overlay", NULL);
-		menuRow(g_menuCursor == 4, "Picture", NULL);
-		menuRow(g_menuCursor == 5, "Sound", NULL);
-		menuRow(g_menuCursor == 6, "Controls", NULL);
-		menuRow(g_menuCursor == 7, "Hotkeys", NULL);
-		menuRow(g_menuCursor == 8, "Clock", NULL);
-		menuRow(g_menuCursor == 9, "Cartridge", NULL);
-		menuRow(g_menuCursor == 10, "Boot", NULL);
-		menuRow(g_menuCursor == 11, "Reboot 3DS", NULL);
-		menuRow(g_menuCursor == 12, "Power off", NULL);
+		menuRow(g_menuCursor == 2, "Guide", NULL);
+		menuRow(g_menuCursor == 3, "System", NULL);
+		menuRow(g_menuCursor == 4, "Overlay", NULL);
+		menuRow(g_menuCursor == 5, "Picture", NULL);
+		menuRow(g_menuCursor == 6, "Sound", NULL);
+		menuRow(g_menuCursor == 7, "Controls", NULL);
+		menuRow(g_menuCursor == 8, "Hotkeys", NULL);
+		menuRow(g_menuCursor == 9, "Clock", NULL);
+		menuRow(g_menuCursor == 10, "Cartridge", NULL);
+		menuRow(g_menuCursor == 11, "Boot", NULL);
+		menuRow(g_menuCursor == 12, "Reboot 3DS", NULL);
+		menuRow(g_menuCursor == 13, "Power off", NULL);
 		menuFooter("[A] SELECT   [B] CLOSE");
 	}
 	GFX_flushBuffers();
@@ -2128,65 +2450,70 @@ static OafAction updateMenu(const u32 kDown)
 			break;
 
 		case 2:
+			closeMenu();
+			openGuide();
+			break;
+
+		case 3:
 			g_menuPage = MENU_PAGE_GENERAL;
 			g_menuCursor = 0;
 			drawMenu();
 			break;
 
-		case 3:
+		case 4:
 			g_menuPage = MENU_PAGE_OVERLAY;
 			g_menuCursor = 0;
 			drawMenu();
 			break;
 
-		case 4:
+		case 5:
 			g_menuPage = MENU_PAGE_VIDEO;
 			g_menuCursor = 0;
 			drawMenu();
 			break;
 
-		case 5:
+		case 6:
 			g_menuPage = MENU_PAGE_AUDIO;
 			g_menuCursor = 0;
 			drawMenu();
 			break;
 
-		case 6:
+		case 7:
 			g_menuPage = MENU_PAGE_INPUT;
 			g_menuCursor = 0;
 			drawMenu();
 			break;
 
-		case 7:
+		case 8:
 			g_menuPage = MENU_PAGE_HOTKEYS;
 			g_menuCursor = 0;
 			drawMenu();
 			break;
 
-		case 8:
+		case 9:
 			g_menuPage = MENU_PAGE_CLOCK;
 			g_menuCursor = 0;
 			drawMenu();
 			break;
 
-		case 9:
+		case 10:
 			g_menuPage = MENU_PAGE_GAME;
 			g_menuCursor = 0;
 			drawMenu();
 			break;
 
-		case 10:
+		case 11:
 			g_menuPage = MENU_PAGE_STARTUP;
 			g_menuCursor = 0;
 			drawMenu();
 			break;
 
-		case 11:
+		case 12:
 			g_confirmAction = CONFIRM_REBOOT;
 			drawMenu();
 			break;
 
-		case 12:
+		case 13:
 			g_confirmAction = CONFIRM_POWER_OFF;
 			drawMenu();
 			break;
@@ -2198,11 +2525,19 @@ static OafAction updateMenu(const u32 kDown)
 OafAction oafUpdate(void)
 {
 	const u32 *const maps = g_oafConfig.buttonMaps;
-	const u32 kHeld = getExtendedKeysHeld();
-	const u32 kDown = hidKeysDown() | (kHeld & ~g_prevExtendedKeys);
-	g_prevExtendedKeys = kHeld;
+	const u32 rawKHeld = getExtendedKeysHeld();
+	const u32 rawKDown = hidKeysDown() | (rawKHeld & ~g_prevExtendedKeys);
+	g_prevExtendedKeys = rawKHeld;
 
-	if((kHeld & (KEY_SELECT | KEY_TOUCH)) == (KEY_SELECT | KEY_TOUCH) &&
+	const bool guideWasOpen = g_guideOpen;
+	if(guideWasOpen) updateGuide(rawKDown);
+	if(g_guideTouchLock && (rawKHeld & KEY_TOUCH) == 0) g_guideTouchLock = false;
+
+	const bool consumeTouch = guideWasOpen || g_guideTouchLock;
+	const u32 kHeld = (consumeTouch ? rawKHeld & ~KEY_TOUCH : rawKHeld);
+	const u32 kDown = (consumeTouch ? rawKDown & ~KEY_TOUCH : rawKDown);
+
+	if(!guideWasOpen && (kHeld & (KEY_SELECT | KEY_TOUCH)) == (KEY_SELECT | KEY_TOUCH) &&
 	   (kDown & (KEY_SELECT | KEY_TOUCH)) != 0)
 	{
 		if(g_menuOpen) closeMenu();
@@ -2264,9 +2599,16 @@ void oafFinish(void)
 	g_frameReadyEvent = 0;
 	g_gameInputSelect = 0;
 	g_menuOpen = false;
+	g_guideOpen = false;
+	g_guideTouchLock = false;
 	g_confirmAction = 0;
 	g_prevExtendedKeys = 0;
 	g_rtcOffsetMinutes = 0;
 	g_gameConfigPath[0] = '\0';
+	g_guidePath[0] = '\0';
+	g_preferredGuideName[0] = '\0';
+	g_guideFileCount = 0;
+	g_guideFileIndex = 0;
+	unloadGuide();
 	LGY11_deinit();
 }

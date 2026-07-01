@@ -15,13 +15,13 @@ open_agb_firm is also a complete and better alternative to GBA VC injects (AGB_F
 Unlike AGB_FIRM open_agb_firm is not affected by the famous bug where the video output wraps around leaving garbled lines at the bottom of the screen. SD cluster size doesn't matter.
 
 ## Fork Changes
-This fork adds a bottom-screen runtime menu, opened with SELECT+touch screen, for changing common options while a game is running. The menu covers screenshot capture, the top-screen battery/time overlay, brightness, audio volume override, input redirects, configurable hotkeys, RTC date/time adjustment, startup ROM/folder selection, reboot, and power off.
+This fork adds a bottom-screen runtime menu, opened with SELECT+touch screen, for changing common options while a game is running. The menu covers screenshot capture, text guide display, the top-screen battery/time overlay, brightness, audio volume override, input redirects, configurable hotkeys, RTC date/time adjustment, startup ROM/folder selection, reboot, and power off.
 
 Gameplay overlay behavior is expanded with optional battery runtime estimates, outlined overlay text, startup ROM-name toasts, hotkey feedback toasts, brightness OSD, and low-battery charge warnings.
 
 Input handling now supports optional runtime-controlled rebinds, Circle-Pad-to-D-Pad mapping with a deadzone, C-Stick/ZL/ZR/HOME/TOUCH sources, and disabled-by-default hotkeys that can be configured in `config.ini` or from the runtime menu.
 
-Other changes include a redesigned file browser with folder selection support, temporary RTC adjustment/restoration for RTC games, screenshot capture driven from the video thread, a hard AGB restart action, and lid-sleep/backlight handling updates.
+Other changes include a redesigned file browser with folder selection support, lower-screen text guides that can be browsed and controlled by touch, temporary RTC adjustment/restoration for RTC games, screenshot capture driven from the video thread, a hard AGB restart action, and lid-sleep/backlight handling updates.
 
 ## Disclaimer
 open_agb_firm is currently in beta. While open_agb_firm is relatively stable and safe to use, some quirks that have not been fixed. See [Known Issues](#known-issues) for more information.
@@ -40,7 +40,9 @@ A/B/L/R/START/SELECT - GBA buttons, respectively
 
 SELECT+touch screen - Open the bottom-screen runtime menu.
 
-Runtime menu actions include screenshot capture, battery/time overlay, brightness, manual volume override, RTC date/time adjustment, configurable hotkeys, reboot, and power off. Hotkeys default to disabled and can be assigned from the runtime menu.
+Runtime menu actions include screenshot capture, guide display, battery/time overlay, brightness, manual volume override, RTC date/time adjustment, configurable hotkeys, reboot, and power off. Hotkeys default to disabled and can be assigned from the runtime menu.
+
+When a lower-screen guide is displayed, touchscreen input is reserved for guide controls. Any input rebind or hotkey containing `TOUCH` is ignored until the guide is closed.
 
 Hold the X button while launching a game to skip applying patches (if present)
 
@@ -260,6 +262,13 @@ Options for advanced users. No pun intended.
 ## Patches
 open_agb_firm supports automatically applying IPS and UPS patches. To use a patch, rename the patch file to match the ROM file name (without the extension).
 * If you wanted to apply an IPS patch to `example.gba`, rename the patch file to `example.ips`
+
+## Guides
+Plain text guides can be shown on the lower screen while a game is running.
+
+Place guide files in `/3ds/open_agb_firm/guides`. The runtime menu's Guide action starts on a `.txt` file matching the current ROM name, for example `example.txt` for `example.gba`. If no matching file exists, the first guide in the folder is shown.
+
+Touch the left or right side of the guide text area to page up or down. The footer buttons switch to the previous guide, close the viewer, or switch to the next guide. While a guide is visible, `TOUCH` is consumed by the guide viewer and is not sent to hotkeys or input rebinds.
 
 ## Known Issues
 This section is reserved for a listing of known issues. At present only this remains:
