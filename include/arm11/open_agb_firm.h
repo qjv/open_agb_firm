@@ -19,6 +19,7 @@
  */
 
 #include "error_codes.h"
+#include "arm11/drivers/mcu.h"
 
 
 
@@ -30,7 +31,17 @@ extern "C"
 Result oafParseConfigEarly(void);
 void changeBacklight(s16 amount);
 Result oafInitAndRun(void);
-void oafUpdate(void);
+
+typedef enum
+{
+	OAF_ACTION_NONE = 0,
+	OAF_ACTION_HARD_AGB_RESTART,
+	OAF_ACTION_REBOOT,
+	OAF_ACTION_POWER_OFF
+} OafAction;
+
+OafAction oafUpdate(void);
+bool oafGetDisplayRtcTimeDate(RtcTimeDate *timeDate);
 void oafFinish(void);
 
 #ifdef __cplusplus

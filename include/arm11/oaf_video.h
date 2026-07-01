@@ -22,4 +22,10 @@
 
 
 KHandle OAF_videoInit(void);
+bool OAF_videoGetBatteryOverlay(void);
+void OAF_videoSetBatteryOverlay(bool show);
+void OAF_videoShowToast(const char *msg);
+void OAF_videoShowBrightness(u8 level);
+void OAF_videoShowRomName(const char *path);
+void OAF_videoRequestScreenshot(void);
 void OAF_videoExit(void);

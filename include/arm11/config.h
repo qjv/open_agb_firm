@@ -30,7 +30,24 @@ extern "C"
 #define OAF_WORK_DIR        "sdmc:/3ds/open_agb_firm"
 #define OAF_SAVE_DIR        "saves"       // Relative to work dir.
 #define OAF_SCREENSHOT_DIR  "screenshots" // Relative to work dir.
+#define OAF_GUIDE_DIR       "guides"      // Relative to work dir.
 
+#define OAF_BUTTON_HOME     BIT(16)       // Internal pseudo button for MCU HOME.
+
+
+typedef enum
+{
+	OAF_HOTKEY_SCREENSHOT = 0,
+	OAF_HOTKEY_BATTERY,
+	OAF_HOTKEY_BRIGHTNESS_UP,
+	OAF_HOTKEY_BRIGHTNESS_DOWN,
+	OAF_HOTKEY_BACKLIGHT_ON,
+	OAF_HOTKEY_BACKLIGHT_OFF,
+	OAF_HOTKEY_TIME_PLUS_12H,
+	OAF_HOTKEY_TIME_MINUS_12H,
+	OAF_HOTKEY_HARD_AGB_RESTART,
+	OAF_HOTKEY_COUNT
+} OafHotkeyAction;
 
 typedef struct
 {
@@ -40,6 +57,15 @@ typedef struct
 	bool directBoot;
 	bool useGbaDb;
 	bool useSavesFolder;
+
+	// [overlay]
+	bool showBattery;
+	bool showBatteryEstimate;
+	bool overlayOutline;
+	bool showRomName;
+	bool showHotkeyFeedback;
+	bool showBrightnessOsd;
+	bool showChargeWarning;
 
 	// [video]
 	u8 scaler;          // 0 = 1:1/none, 1 = bilinear (GPU) x1.5, 2 = matrix (hardware) x1.5.
@@ -54,7 +80,13 @@ typedef struct
 	                    // Higher than 48 = volume control via slider.
 
 	// [input]
+	bool inputRebinds;  // Apply buttonMaps when true.
+	bool circlePadDpad; // Map Circle Pad directions to the GBA D-Pad.
+	u16 circlePadDeadzone; // Circle Pad axis threshold (0-32767).
 	u32 buttonMaps[10]; // A, B, Select, Start, Right, Left, Up, Down, R, L.
+
+	// [hotkeys]
+	u32 hotkeyMaps[OAF_HOTKEY_COUNT];
 
 	// [game]
 	u8 saveSlot;
@@ -62,7 +94,8 @@ typedef struct
 
 	// [advanced]
 	bool saveOverride;
-	u16 defaultSave; // TODO: Should be u8. Investigate if u8 has any downsides.
+	bool colorOverride;
+	u8 defaultSave;
 } OafConfig;
 
 extern OafConfig g_oafConfig; // Global config in config.c.

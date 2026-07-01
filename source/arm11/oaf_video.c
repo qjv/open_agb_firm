@@ -28,6 +28,7 @@
 #include "arm11/bitmap.h"
 #include "drivers/gfx.h"
 #include "arm11/drivers/mcu.h"
+#include "arm11/open_agb_firm.h"
 #include "arm11/fmt.h"
 #include "fsutil.h"
 #include "kernel.h"
@@ -41,6 +42,14 @@
 
 #define COLOR_LUT_ADDR (0x1FF00000u)
 
+// Battery indicator state. Initialized from g_oafConfig.showBattery in OAF_videoInit().
+static bool g_showBattery = false;
+static bool g_clearBatteryRegion = false;
+static bool g_screenshotRequested = false;
+static char g_toastMsg[12] = {0};
+static u32 g_toastFrames = 0;
+static bool g_toastBrightness = false;
+static u8 g_toastBrightnessLevel = 0;
 
 static KHandle g_convFinishedEvent = 0;
 static const u32 g_topLcdCurveCorrect[73] =
@@ -325,7 +334,7 @@ static Result dumpFrameTex(void)
 
 	// Get current date & time.
 	RtcTimeDate td;
-	MCU_getRtcTimeDate(&td);
+	oafGetDisplayRtcTimeDate(&td);
 
 	// Construct file path from date & time. Then write the file.
 	char fn[36];
@@ -342,6 +351,388 @@ static Result dumpFrameTex(void)
 	LGYCAP_start(LGYCAP_DEV_TOP);
 
 	return res;
+}
+
+// 3x5 digit bitmaps, each row is a byte with 3 LSBs used.
+static const u8 g_digitFont[10][5] =
+{
+	{0x7, 0x5, 0x5, 0x5, 0x7}, // 0
+	{0x2, 0x6, 0x2, 0x2, 0x7}, // 1
+	{0x7, 0x1, 0x7, 0x4, 0x7}, // 2
+	{0x7, 0x1, 0x7, 0x1, 0x7}, // 3
+	{0x5, 0x5, 0x7, 0x1, 0x1}, // 4
+	{0x7, 0x4, 0x7, 0x1, 0x7}, // 5
+	{0x7, 0x4, 0x7, 0x5, 0x7}, // 6
+	{0x7, 0x1, 0x2, 0x4, 0x4}, // 7
+	{0x7, 0x5, 0x7, 0x5, 0x7}, // 8
+	{0x7, 0x5, 0x7, 0x1, 0x7}, // 9
+};
+
+static const u8 *getGlyph3x5(char c)
+{
+	if(c >= 'a' && c <= 'z') c -= 32;
+	if(c >= '0' && c <= '9') return g_digitFont[c - '0'];
+
+	static const u8 space[5] = {0, 0, 0, 0, 0};
+	static const u8 glyphs[][5] =
+	{
+		{0x2, 0x5, 0x7, 0x5, 0x5}, // A
+		{0x6, 0x5, 0x6, 0x5, 0x6}, // B
+		{0x3, 0x4, 0x4, 0x4, 0x3}, // C
+		{0x6, 0x5, 0x5, 0x5, 0x6}, // D
+		{0x7, 0x4, 0x6, 0x4, 0x7}, // E
+		{0x7, 0x4, 0x6, 0x4, 0x4}, // F
+		{0x3, 0x4, 0x5, 0x5, 0x3}, // G
+		{0x5, 0x5, 0x7, 0x5, 0x5}, // H
+		{0x7, 0x2, 0x2, 0x2, 0x7}, // I
+		{0x1, 0x1, 0x1, 0x5, 0x2}, // J
+		{0x5, 0x5, 0x6, 0x5, 0x5}, // K
+		{0x4, 0x4, 0x4, 0x4, 0x7}, // L
+		{0x5, 0x7, 0x7, 0x5, 0x5}, // M
+		{0x5, 0x7, 0x7, 0x7, 0x5}, // N
+		{0x2, 0x5, 0x5, 0x5, 0x2}, // O
+		{0x6, 0x5, 0x6, 0x4, 0x4}, // P
+		{0x2, 0x5, 0x5, 0x7, 0x3}, // Q
+		{0x6, 0x5, 0x6, 0x5, 0x5}, // R
+		{0x3, 0x4, 0x2, 0x1, 0x6}, // S
+		{0x7, 0x2, 0x2, 0x2, 0x2}, // T
+		{0x5, 0x5, 0x5, 0x5, 0x7}, // U
+		{0x5, 0x5, 0x5, 0x5, 0x2}, // V
+		{0x5, 0x5, 0x7, 0x7, 0x5}, // W
+		{0x5, 0x5, 0x2, 0x5, 0x5}, // X
+		{0x5, 0x5, 0x2, 0x2, 0x2}, // Y
+		{0x7, 0x1, 0x2, 0x4, 0x7}  // Z
+	};
+	static const u8 colon[5] = {0x0, 0x2, 0x0, 0x2, 0x0};
+	static const u8 percent[5] = {0x5, 0x1, 0x2, 0x4, 0x5};
+	static const u8 plus[5] = {0x0, 0x2, 0x7, 0x2, 0x0};
+	static const u8 minus[5] = {0x0, 0x0, 0x7, 0x0, 0x0};
+	static const u8 bang[5] = {0x2, 0x2, 0x2, 0x0, 0x2};
+	static const u8 question[5] = {0x7, 0x1, 0x3, 0x0, 0x2};
+	static const u8 dot[5] = {0x0, 0x0, 0x0, 0x0, 0x2};
+
+	if(c >= 'A' && c <= 'Z') return glyphs[c - 'A'];
+	if(c == ':') return colon;
+	if(c == '%') return percent;
+	if(c == '+') return plus;
+	if(c == '-') return minus;
+	if(c == '!') return bang;
+	if(c == '?') return question;
+	if(c == '.') return dot;
+	return space;
+}
+
+// Set a pixel in the tiled BGR8 GPU render buffer.
+// The render buffer matches the linear framebuffer layout but in 8x8 Morton-order tiles.
+// Linear framebuffer: pixel at screen (x, y) is at byte ((x * 240) + (239 - y)) * 3.
+// So the tiled buffer "width" is 240 and "height" is 400 (LCD is rotated 90 CCW).
+// Tiles are arranged in row-major order: 30 tiles across (240/8), 50 tiles down (400/8).
+static inline void setPixelTiled(u8 *const buf, const u32 screenX, const u32 screenY, const u8 b, const u8 g, const u8 r)
+{
+	// Convert screen coords to tiled buffer coords.
+	const u32 bufX = 239 - screenY; // 0..239, along buffer width
+	const u32 bufY = screenX;       // 0..399, along buffer height
+
+	// Tile position and pixel within tile.
+	const u32 tileX = bufX >> 3;
+	const u32 tileY = bufY >> 3;
+	const u32 inX = bufX & 7;
+	const u32 inY = bufY & 7;
+
+	// PICA200 Morton (Z-order) index within 8x8 tile.
+	// x bits in even positions, y bits in odd positions.
+	const u32 morton = (inX & 1) | ((inY & 1) << 1)
+	                 | ((inX & 2) << 1) | ((inY & 2) << 2)
+	                 | ((inX & 4) << 2) | ((inY & 4) << 3);
+
+	const u32 tileIdx = tileY * (240 / 8) + tileX;
+	const u32 offset = (tileIdx * 64 + morton) * 3;
+
+	buf[offset]     = b;
+	buf[offset + 1] = g;
+	buf[offset + 2] = r;
+}
+
+static inline void getPixelTiled(const u8 *const buf, const u32 screenX, const u32 screenY,
+                                 u8 *const b, u8 *const g, u8 *const r)
+{
+	const u32 bufX = 239 - screenY;
+	const u32 bufY = screenX;
+	const u32 tileX = bufX >> 3;
+	const u32 tileY = bufY >> 3;
+	const u32 inX = bufX & 7;
+	const u32 inY = bufY & 7;
+	const u32 morton = (inX & 1) | ((inY & 1) << 1)
+	                 | ((inX & 2) << 1) | ((inY & 2) << 2)
+	                 | ((inX & 4) << 2) | ((inY & 4) << 3);
+	const u32 tileIdx = tileY * (240 / 8) + tileX;
+	const u32 offset = (tileIdx * 64 + morton) * 3;
+
+	*b = buf[offset];
+	*g = buf[offset + 1];
+	*r = buf[offset + 2];
+}
+
+// Clock and vertical battery indicator in the top-right corner.
+// Fits within the right-side border strip (x>=360) that is not overwritten
+// by the GPU in any scaler mode.
+
+#define BATT_REGION_X  (360u)
+#define BATT_REGION_Y  (2u)
+#define BATT_REGION_W  (40u)  // x 360..399
+#define BATT_REGION_H  (42u)  // y 2..43
+
+#define BATT_BODY_X    (386u)
+#define BATT_BODY_Y    (3u)
+#define BATT_BODY_W    (6u)
+#define BATT_BODY_H    (8u)
+#define BATT_INNER_W   (BATT_BODY_W - 2)  // 4
+#define BATT_INNER_H   (BATT_BODY_H - 2)  // 6
+
+static u8 g_batteryBg[BATT_REGION_W * BATT_REGION_H * 3];
+static bool g_batteryTouched[BATT_REGION_W * BATT_REGION_H];
+
+static void restoreBatteryBg(u8 *const buf)
+{
+	u32 pixel = 0;
+	for(u32 y = BATT_REGION_Y; y < BATT_REGION_Y + BATT_REGION_H; y++)
+	{
+		for(u32 x = BATT_REGION_X; x < BATT_REGION_X + BATT_REGION_W; x++)
+		{
+			if(g_batteryTouched[pixel])
+			{
+				const u32 i = pixel * 3;
+				setPixelTiled(buf, x, y, g_batteryBg[i], g_batteryBg[i + 1], g_batteryBg[i + 2]);
+				g_batteryTouched[pixel] = false;
+			}
+			pixel++;
+		}
+	}
+}
+
+static void setOverlayPixelTiled(u8 *const buf, const u32 x, const u32 y,
+                                 const u8 b, const u8 g, const u8 r)
+{
+	if(x >= BATT_REGION_X && x < BATT_REGION_X + BATT_REGION_W &&
+	   y >= BATT_REGION_Y && y < BATT_REGION_Y + BATT_REGION_H)
+	{
+		const u32 pixel = (y - BATT_REGION_Y) * BATT_REGION_W + (x - BATT_REGION_X);
+		if(!g_batteryTouched[pixel])
+		{
+			const u32 i = pixel * 3;
+			getPixelTiled(buf, x, y, &g_batteryBg[i], &g_batteryBg[i + 1], &g_batteryBg[i + 2]);
+			g_batteryTouched[pixel] = true;
+		}
+	}
+
+	setPixelTiled(buf, x, y, b, g, r);
+}
+
+static void drawGlyph3x5Color(u8 *const buf, const u32 x, const u32 y, const u8 glyph[5],
+                              const u8 b, const u8 g, const u8 r)
+{
+	for(u32 dy = 0; dy < 5; dy++)
+		for(u32 dx = 0; dx < 3; dx++)
+			if(glyph[dy] & (4 >> dx))
+				setOverlayPixelTiled(buf, x + dx, y + dy, b, g, r);
+}
+
+static void drawGlyph3x5(u8 *const buf, const u32 x, const u32 y, const u8 glyph[5])
+{
+	if(g_oafConfig.overlayOutline)
+	{
+		if(x > 0) drawGlyph3x5Color(buf, x - 1, y, glyph, 0, 0, 0);
+		drawGlyph3x5Color(buf, x + 1, y, glyph, 0, 0, 0);
+		if(y > 0) drawGlyph3x5Color(buf, x, y - 1, glyph, 0, 0, 0);
+		drawGlyph3x5Color(buf, x, y + 1, glyph, 0, 0, 0);
+	}
+	drawGlyph3x5Color(buf, x, y, glyph, 255, 255, 255);
+}
+
+static u32 textWidth3x5(const char *const str)
+{
+	u32 len = 0;
+	while(len < 16 && str[len] != '\0') len++;
+	return len == 0 ? 0 : (len * 4 - 1);
+}
+
+static void drawText3x5(u8 *const buf, u32 x, const u32 y, const char *const str,
+                        const u8 b, const u8 g, const u8 r)
+{
+	for(u32 i = 0; str[i] != '\0' && i < 16; i++, x += 4)
+	{
+		const u8 *const glyph = getGlyph3x5(str[i]);
+		if(g_oafConfig.overlayOutline)
+		{
+			if(x > 0) drawGlyph3x5Color(buf, x - 1, y, glyph, 0, 0, 0);
+			drawGlyph3x5Color(buf, x + 1, y, glyph, 0, 0, 0);
+			if(y > 0) drawGlyph3x5Color(buf, x, y - 1, glyph, 0, 0, 0);
+			drawGlyph3x5Color(buf, x, y + 1, glyph, 0, 0, 0);
+		}
+		drawGlyph3x5Color(buf, x, y, glyph, b, g, r);
+	}
+}
+
+static void drawCenteredText3x5(u8 *const buf, const u32 centerX, const u32 y, const char *const str,
+                                const u8 b, const u8 g, const u8 r)
+{
+	const u32 w = textWidth3x5(str);
+	drawText3x5(buf, centerX - (w / 2), y, str, b, g, r);
+}
+
+static void drawBrightnessToast(u8 *const buf)
+{
+	drawText3x5(buf, 360, 36, "BRT", 255, 255, 255);
+
+	const u32 barX = 374;
+	const u32 barY = 36;
+	const u32 barW = 24;
+	const u32 barH = 5;
+	for(u32 dx = 0; dx < barW; dx++)
+	{
+		setOverlayPixelTiled(buf, barX + dx, barY, 255, 255, 255);
+		setOverlayPixelTiled(buf, barX + dx, barY + barH - 1, 255, 255, 255);
+	}
+	for(u32 dy = 0; dy < barH; dy++)
+	{
+		setOverlayPixelTiled(buf, barX, barY + dy, 255, 255, 255);
+		setOverlayPixelTiled(buf, barX + barW - 1, barY + dy, 255, 255, 255);
+	}
+
+	for(u32 dx = 1; dx < barW - 1; dx++)
+		for(u32 dy = 1; dy < barH - 1; dy++)
+			setOverlayPixelTiled(buf, barX + dx, barY + dy, 0, 0, 0);
+
+	const u32 filled = (g_toastBrightnessLevel * (barW - 2) + 71) / 142;
+	for(u32 dx = 0; dx < filled; dx++)
+		for(u32 dy = 1; dy < barH - 1; dy++)
+			setOverlayPixelTiled(buf, barX + 1 + dx, barY + dy, 255, 255, 255);
+}
+
+static void formatEta(char out[6], const u32 seconds)
+{
+	if(seconds == 0)
+	{
+		strcpy(out, "?:??");
+		return;
+	}
+
+	const u32 mins = seconds / 60;
+	const u32 hours = mins / 60;
+	if(hours >= 10)
+	{
+		strcpy(out, "9H+");
+		return;
+	}
+
+	out[0] = '0' + hours;
+	out[1] = ':';
+	out[2] = '0' + ((mins % 60) / 10);
+	out[3] = '0' + (mins % 10);
+	out[4] = '\0';
+}
+
+static void drawBatteryRegion(u8 *const buf, const bool draw, const u8 level, const bool charging,
+                              const u32 estimateSeconds, const RtcTimeDate *const td)
+{
+	restoreBatteryBg(buf);
+
+	if(!draw) goto draw_toast;
+
+	// Color based on level.
+	u8 cr, cg, cb;
+	if(level >= 30)      { cr = 60;  cg = 200; cb = 60;  }
+	else if(level >= 15) { cr = 220; cg = 200; cb = 20;  }
+	else                 { cr = 220; cg = 40;  cb = 40;  }
+
+	if(charging)
+		drawText3x5(buf, 361, BATT_BODY_Y + 1, "CHG", 80, 220, 80);
+
+	// Terminal nub: 2px wide, 1px tall, centered above body.
+	const u32 nubX = BATT_BODY_X + (BATT_BODY_W / 2) - 1; // 395
+	setOverlayPixelTiled(buf, nubX,     BATT_BODY_Y - 1, 255, 255, 255);
+	setOverlayPixelTiled(buf, nubX + 1, BATT_BODY_Y - 1, 255, 255, 255);
+
+	// Body outline.
+	for(u32 dx = 0; dx < BATT_BODY_W; dx++)
+	{
+		setOverlayPixelTiled(buf, BATT_BODY_X + dx, BATT_BODY_Y,                    255, 255, 255);
+		setOverlayPixelTiled(buf, BATT_BODY_X + dx, BATT_BODY_Y + BATT_BODY_H - 1, 255, 255, 255);
+	}
+	for(u32 dy = 0; dy < BATT_BODY_H; dy++)
+	{
+		setOverlayPixelTiled(buf, BATT_BODY_X,                    BATT_BODY_Y + dy, 255, 255, 255);
+		setOverlayPixelTiled(buf, BATT_BODY_X + BATT_BODY_W - 1, BATT_BODY_Y + dy, 255, 255, 255);
+	}
+
+	// Fill interior from bottom up. Full = top, empty = bottom.
+	const u32 fillH = (BATT_INNER_H * level + 50) / 100;
+	const u32 innerX = BATT_BODY_X + 1;
+	const u32 innerY = BATT_BODY_Y + 1;
+	for(u32 dy = 0; dy < BATT_INNER_H; dy++)
+		for(u32 dx = 0; dx < BATT_INNER_W; dx++)
+			setOverlayPixelTiled(buf, innerX + dx, innerY + dy, 0, 0, 0);
+
+	for(u32 dy = 0; dy < fillH; dy++)
+		for(u32 dx = 0; dx < BATT_INNER_W; dx++)
+			setOverlayPixelTiled(buf, innerX + dx, innerY + BATT_INNER_H - 1 - dy, cb, cg, cr);
+
+	// Percentage text centered below the body.
+	char numStr[4];
+	u32 numLen;
+	if(level >= 100)     { numStr[0] = '1'; numStr[1] = '0'; numStr[2] = '0'; numLen = 3; }
+	else if(level >= 10) { numStr[0] = '0' + level / 10; numStr[1] = '0' + level % 10; numLen = 2; }
+	else                 { numStr[0] = '0' + level; numLen = 1; }
+
+	const u32 textW = numLen * 4 + 3; // digits + percent sign
+	const u32 textX = BATT_BODY_X + (BATT_BODY_W / 2) - (textW / 2);
+	const u32 textY = BATT_BODY_Y + BATT_BODY_H + 1;
+
+	u32 cx = textX;
+	for(u32 i = 0; i < numLen; i++)
+	{
+		drawGlyph3x5(buf, cx, textY, g_digitFont[numStr[i] - '0']);
+		cx += 4;
+	}
+	drawGlyph3x5(buf, cx, textY, getGlyph3x5('%'));
+
+	// Time text: HH:MM, centered under the battery percentage.
+	const u8 hour = (td->hour / 16 * 10) + (td->hour % 16);
+	const u8 min = (td->min / 16 * 10) + (td->min % 16);
+	const u32 timeY = textY + 6;
+	u32 timeX = BATT_BODY_X + (BATT_BODY_W / 2) - 8;
+	drawGlyph3x5(buf, timeX, timeY, g_digitFont[hour / 10]); timeX += 4;
+	drawGlyph3x5(buf, timeX, timeY, g_digitFont[hour % 10]); timeX += 4;
+	drawGlyph3x5(buf, timeX, timeY, getGlyph3x5(':'));      timeX += 2;
+	drawGlyph3x5(buf, timeX, timeY, g_digitFont[min / 10]);  timeX += 4;
+	drawGlyph3x5(buf, timeX, timeY, g_digitFont[min % 10]);
+
+	char eta[6];
+	if(charging) strcpy(eta, "+USB");
+	else         formatEta(eta, estimateSeconds);
+	if(g_oafConfig.showBatteryEstimate)
+		drawCenteredText3x5(buf, 389, timeY + 6, eta, 255, 255, 255);
+
+	if(g_oafConfig.showChargeWarning && !charging && level <= 15)
+		drawCenteredText3x5(buf, 380, timeY + 12, "CHARGE!", 40, level <= 10 ? 40 : 200, 220);
+
+draw_toast:
+	if(g_toastFrames != 0)
+	{
+		if(g_toastBrightness) drawBrightnessToast(buf);
+		else                  drawCenteredText3x5(buf, 380, 36, g_toastMsg, 255, 255, 255);
+	}
+
+	// Flush affected render buffer tiles from cache.
+	// The indicator spans tile rows starting at BATT_REGION_Y/8 = 0 through to the end
+	// of the region. Conservative: flush from the tile column containing BATT_REGION_X.
+	{
+		const u32 startTileRow = BATT_REGION_X / 8; // tile "row" in buffer height = screen X
+		const u32 tilesPerRow = 240 / 8;
+		const u32 startOffset = startTileRow * tilesPerRow * 64 * 3;
+		flushDCacheRange((u8*)GPU_RENDER_BUF_ADDR + startOffset,
+		                 240 * 400 * 3 - startOffset);
+	}
 }
 
 static void convFinishedHandler(UNUSED const u32 intSource)
@@ -386,14 +777,76 @@ static void gbaGfxHandler(void *args)
 		}
 		GX_processCommandList(listSize, list);
 		GFX_waitForP3D();
-		GX_displayTransfer((u32*)GPU_RENDER_BUF_ADDR, PPF_DIM(240, 400), GFX_getBuffer(GFX_LCD_TOP, GFX_SIDE_LEFT),
-		                   PPF_DIM(240, 400), PPF_O_FMT(GX_BGR8) | PPF_I_FMT(GX_BGR8));
-		GFX_waitForPPF();
-		GFX_swapBuffers();
+		// Update battery indicator in the render buffer before display transfer.
+		// Only redraw on toggle or when the cached level changes (~every 2 seconds).
+		{
+			static u8 batteryLevel = 0xFF;
+			static RtcTimeDate timeDate = {0};
+			static u32 frameCount = 0;
+			if(g_clearBatteryRegion)
+			{
+				drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, false, 0, false, 0, NULL);
+				g_clearBatteryRegion = false;
+				frameCount = 0;
+			}
 
-		// Trigger only if both are held and at least one is detected as newly pressed down.
-		if(hidKeysHeld() == (KEY_Y | KEY_SELECT) && hidKeysDown() != 0)
-			dumpFrameTex();
+			if(g_showBattery || g_toastFrames != 0)
+			{
+				static bool charging = false;
+				static u32 activeSeconds = 0;
+				static u32 baseSeconds = 0;
+				static u8 baseLevel = 0xFF;
+				static u32 estimateSeconds = 0;
+
+				// Refresh battery level roughly every 2 seconds, but redraw every frame
+				// because the GPU render pass can overwrite the indicator region.
+				if(batteryLevel == 0xFF || ++frameCount >= 120)
+				{
+					frameCount = 0;
+					batteryLevel = MCU_getBatteryLevel();
+					oafGetDisplayRtcTimeDate(&timeDate);
+					charging = (hidGetExtraKeys(0) & KEY_BAT_CHARGING) != 0;
+
+					if(g_showBattery && !charging)
+					{
+						activeSeconds += 2;
+						if(baseLevel == 0xFF || batteryLevel > baseLevel)
+						{
+							baseLevel = batteryLevel;
+							baseSeconds = activeSeconds;
+							estimateSeconds = 0;
+						}
+						else if(batteryLevel < baseLevel && activeSeconds > baseSeconds)
+						{
+							const u32 drop = baseLevel - batteryLevel;
+							const u32 elapsed = activeSeconds - baseSeconds;
+							estimateSeconds = batteryLevel * elapsed / drop;
+						}
+					}
+					else if(charging)
+					{
+						baseLevel = batteryLevel;
+						baseSeconds = activeSeconds;
+						estimateSeconds = 0;
+					}
+				}
+
+				drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, g_showBattery, batteryLevel, charging, estimateSeconds, &timeDate);
+				if(g_toastFrames != 0 && --g_toastFrames == 0 && !g_showBattery)
+					g_clearBatteryRegion = true;
+			}
+
+			GX_displayTransfer((u32*)GPU_RENDER_BUF_ADDR, PPF_DIM(240, 400), GFX_getBuffer(GFX_LCD_TOP, GFX_SIDE_LEFT),
+			                   PPF_DIM(240, 400), PPF_O_FMT(GX_BGR8) | PPF_I_FMT(GX_BGR8));
+			GFX_waitForPPF();
+			GFX_swapBuffers();
+
+			if(g_screenshotRequested)
+			{
+				g_screenshotRequested = false;
+				dumpFrameTex();
+			}
+		}
 	}
 
 	taskExit();
@@ -503,7 +956,111 @@ KHandle OAF_videoInit(void)
 		}
 	}
 
+	// Initialize battery indicator from config.
+	g_showBattery = g_oafConfig.showBattery;
+	if(g_showBattery)
+	{
+		RtcTimeDate td;
+		oafGetDisplayRtcTimeDate(&td);
+		drawBatteryRegion((u8*)GPU_RENDER_BUF_ADDR, true, MCU_getBatteryLevel(),
+		                  (hidGetExtraKeys(0) & KEY_BAT_CHARGING) != 0, 0, &td);
+	}
+
 	return frameReadyEvent;
+}
+
+bool OAF_videoGetBatteryOverlay(void)
+{
+	return g_showBattery;
+}
+
+void OAF_videoSetBatteryOverlay(const bool show)
+{
+	g_oafConfig.showBattery = show;
+	if(g_showBattery == show) return;
+	g_showBattery = show;
+	if(!show) g_clearBatteryRegion = true;
+}
+
+static void copyToastText(const char *msg)
+{
+	u32 in = 0;
+	u32 out = 0;
+	while(msg[in] != '\0' && out < sizeof(g_toastMsg) - 1)
+	{
+		const unsigned char raw = (unsigned char)msg[in++];
+		char c = 0;
+		if(raw < 0x80)
+			c = (char)raw;
+		else if(raw == 0xC3 && msg[in] != '\0')
+		{
+			const unsigned char latin = (unsigned char)msg[in++];
+			if((latin >= 0x80 && latin <= 0x85) || latin == 0x87) c = (latin == 0x87 ? 'C' : 'A');
+			else if(latin >= 0x88 && latin <= 0x8B) c = 'E';
+			else if(latin >= 0x8C && latin <= 0x8F) c = 'I';
+			else if(latin == 0x91) c = 'N';
+			else if(latin >= 0x92 && latin <= 0x96) c = 'O';
+			else if(latin >= 0x99 && latin <= 0x9C) c = 'U';
+			else if(latin == 0x9D) c = 'Y';
+			else if((latin >= 0xA0 && latin <= 0xA5) || latin == 0xA7) c = (latin == 0xA7 ? 'c' : 'a');
+			else if(latin >= 0xA8 && latin <= 0xAB) c = 'e';
+			else if(latin >= 0xAC && latin <= 0xAF) c = 'i';
+			else if(latin == 0xB1) c = 'n';
+			else if(latin >= 0xB2 && latin <= 0xB6) c = 'o';
+			else if(latin >= 0xB9 && latin <= 0xBC) c = 'u';
+			else if(latin == 0xBD || latin == 0xBF) c = 'y';
+			else c = '?';
+		}
+		else if(raw == 0xC2 && msg[in] != '\0')
+		{
+			in++;
+			continue;
+		}
+		else c = '?';
+
+		if(c >= 'a' && c <= 'z') c -= 32;
+		if(c >= 32 && c < 127) g_toastMsg[out++] = c;
+	}
+	g_toastMsg[out] = '\0';
+}
+
+void OAF_videoShowToast(const char *const msg)
+{
+	if(msg == NULL || *msg == '\0') return;
+	copyToastText(msg);
+	g_toastBrightness = false;
+	g_toastFrames = 120;
+}
+
+void OAF_videoShowBrightness(const u8 level)
+{
+	if(!g_oafConfig.showBrightnessOsd) return;
+	g_toastBrightnessLevel = level;
+	g_toastBrightness = true;
+	g_toastFrames = 90;
+}
+
+void OAF_videoShowRomName(const char *const path)
+{
+	if(!g_oafConfig.showRomName) return;
+	if(path == NULL || *path == '\0') return;
+
+	const char *name = strrchr(path, '/');
+	name = (name == NULL ? path : name + 1);
+
+	char tmp[12];
+	u32 i = 0;
+	for(; name[i] != '\0' && name[i] != '.' && i < sizeof(tmp) - 1; i++)
+		tmp[i] = name[i];
+	tmp[i] = '\0';
+
+	OAF_videoShowToast(tmp);
+	g_toastFrames = 180;
+}
+
+void OAF_videoRequestScreenshot(void)
+{
+	g_screenshotRequested = true;
 }
 
 void OAF_videoExit(void)

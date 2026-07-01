@@ -20,18 +20,28 @@
 #include <string.h>
 #include "types.h"
 #include "arm11/config.h"
+#include "arm11/drivers/hid.h"
 #include "inih/ini.h"
 #include "util.h"
 #include "fsutil.h"
 
 
-#define INI_BUF_SIZE    (1024u)
+#define INI_BUF_SIZE    (4096u)
 #define DEFAULT_CONFIG  "[general]\n"             \
                         "backlight=64\n"          \
                         "backlightSteps=5\n"      \
                         "directBoot=false\n"      \
                         "useGbaDb=true\n"         \
                         "useSavesFolder=true\n\n" \
+                                                  \
+                        "[overlay]\n"             \
+                        "showBattery=true\n"      \
+                        "showBatteryEstimate=true\n" \
+                        "overlayOutline=true\n"   \
+                        "showRomName=true\n"      \
+                        "showHotkeyFeedback=true\n" \
+                        "showBrightnessOsd=true\n" \
+                        "showChargeWarning=true\n\n" \
                                                   \
                         "[video]\n"               \
                         "scaler=matrix\n"         \
@@ -44,8 +54,25 @@
                         "audioOut=auto\n"         \
                         "volume=127\n\n"          \
                                                   \
+                        "[input]\n"               \
+                        "inputRebinds=false\n"    \
+                        "circlePadDpad=false\n"   \
+                        "circlePadDeadzone=220\n\n" \
+                                                  \
+                        "[hotkeys]\n"             \
+                        "screenshot=none\n"       \
+                        "battery=none\n"          \
+                        "brightnessUp=none\n"     \
+                        "brightnessDown=none\n"   \
+                        "backlightOn=none\n"      \
+                        "backlightOff=none\n"     \
+                        "timePlus12h=none\n"      \
+                        "timeMinus12h=none\n"     \
+                        "hardAgbRestart=L,R,SELECT,START,TOUCH\n\n" \
+                                                  \
                         "[advanced]\n"            \
                         "saveOverride=false\n"    \
+                        "colorOverride=false\n"   \
                         "defaultSave=sram_256k"
 
 
@@ -60,6 +87,15 @@ OafConfig g_oafConfig =
 	true,  // useGbaDb
 	true,  // useSavesFolder
 
+	// [overlay]
+	true,  // showBattery
+	true,  // showBatteryEstimate
+	true,  // overlayOutline
+	true,  // showRomName
+	true,  // showHotkeyFeedback
+	true,  // showBrightnessOsd
+	true,  // showChargeWarning
+
 	// [video]
 	2,     // scaler
 	0,     // colorProfile
@@ -72,6 +108,9 @@ OafConfig g_oafConfig =
 	127,   // Control via volume slider.
 
 	// [input]
+	false, // inputRebinds
+	false, // circlePadDpad
+	220,   // circlePadDeadzone
 	{      // buttonMaps
 		0, // A
 		0, // B
@@ -85,12 +124,26 @@ OafConfig g_oafConfig =
 		0  // L
 	},
 
+	// [hotkeys]
+	{
+		0, // screenshot
+		0, // battery
+		0, // brightnessUp
+		0, // brightnessDown
+		0, // backlightOn
+		0, // backlightOff
+		0, // timePlus12h
+		0, // timeMinus12h
+		KEY_L | KEY_R | KEY_SELECT | KEY_START | KEY_TOUCH // hardAgbRestart
+	},
+
 	// [game]
 	0,     // saveSlot
 	255,   // saveType
 
 	// [advanced]
 	false, // saveOverride
+	false, // colorOverride
 	14     // defaultSave
 };
 
@@ -100,16 +153,16 @@ static u32 parseButtons(const char *str)
 {
 	if(str == NULL || *str == '\0') return 0;
 
-	char buf[32]; // Should be enough for all useful mappings.
-	buf[31] = '\0';
-	strncpy(buf, str, 31);
+	char buf[128];
+	buf[sizeof(buf) - 1] = '\0';
+	strncpy(buf, str, sizeof(buf) - 1);
 
 	char *bufPtr = buf;
 	static const char *const buttonStrLut[32] =
 	{
 		"A", "B", "SELECT", "START", "RIGHT", "LEFT", "UP", "DOWN",
 		"R", "L", "X", "Y", "", "", "ZL", "ZR",
-		"", "", "", "", "TOUCH", "", "", "",
+		"HOME", "", "", "", "TOUCH", "", "", "",
 		"CS_RIGHT", "CS_LEFT", "CS_UP", "CS_DOWN", "CP_RIGHT", "CP_LEFT", "CP_UP", "CP_DOWN"
 	};
 	u32 map = 0;
@@ -148,6 +201,25 @@ static int cfgIniCallback(void *user, const char *section, const char *name, con
 			config->useGbaDb = (strcmp(value, "true") == 0 ? true : false);
 		else if(strcmp(name, "useSavesFolder") == 0)
 			config->useSavesFolder = (strcmp(value, "true") == 0 ? true : false);
+		else if(strcmp(name, "showBattery") == 0)
+			config->showBattery = (strcmp(value, "true") == 0 ? true : false);
+	}
+	else if(strcmp(section, "overlay") == 0)
+	{
+		if(strcmp(name, "showBattery") == 0)
+			config->showBattery = (strcmp(value, "true") == 0 ? true : false);
+		else if(strcmp(name, "showBatteryEstimate") == 0)
+			config->showBatteryEstimate = (strcmp(value, "true") == 0 ? true : false);
+		else if(strcmp(name, "overlayOutline") == 0)
+			config->overlayOutline = (strcmp(value, "false") == 0 ? false : true);
+		else if(strcmp(name, "showRomName") == 0)
+			config->showRomName = (strcmp(value, "false") == 0 ? false : true);
+		else if(strcmp(name, "showHotkeyFeedback") == 0)
+			config->showHotkeyFeedback = (strcmp(value, "false") == 0 ? false : true);
+		else if(strcmp(name, "showBrightnessOsd") == 0)
+			config->showBrightnessOsd = (strcmp(value, "false") == 0 ? false : true);
+		else if(strcmp(name, "showChargeWarning") == 0)
+			config->showChargeWarning = (strcmp(value, "false") == 0 ? false : true);
 	}
 	else if(strcmp(section, "video") == 0)
 	{
@@ -206,13 +278,22 @@ static int cfgIniCallback(void *user, const char *section, const char *name, con
 	}
 	else if(strcmp(section, "input") == 0)
 	{
-		const u32 button = parseButtons(name) & 0x3FFu; // Only allow GBA buttons.
-		if(button != 0)
+		if(strcmp(name, "inputRebinds") == 0)
+			config->inputRebinds = (strcmp(value, "true") == 0 ? true : false);
+		else if(strcmp(name, "circlePadDpad") == 0)
+			config->circlePadDpad = (strcmp(value, "true") == 0 ? true : false);
+		else if(strcmp(name, "circlePadDeadzone") == 0)
+			config->circlePadDeadzone = (u16)strtoul(value, NULL, 10);
+		else
 		{
-			// If the config option happens to abuse parseButtons() we will only use the highest bit.
-			const u32 shift = 31u - __builtin_clzl(button);
-			const u32 map   = parseButtons(value);
-			config->buttonMaps[shift] = map;
+			const u32 button = parseButtons(name) & 0x3FFu; // Only allow GBA buttons.
+			if(button != 0)
+			{
+				// If the config option happens to abuse parseButtons() we will only use the highest bit.
+				const u32 shift = 31u - __builtin_clzl(button);
+				const u32 map   = parseButtons(value);
+				config->buttonMaps[shift] = map;
+			}
 		}
 	}
 	else if(strcmp(section, "game") == 0)
@@ -257,10 +338,33 @@ static int cfgIniCallback(void *user, const char *section, const char *name, con
 				config->saveType = 255;
 		}
 	}
+	else if(strcmp(section, "hotkeys") == 0)
+	{
+		if(strcmp(name, "screenshot") == 0)
+			config->hotkeyMaps[OAF_HOTKEY_SCREENSHOT] = parseButtons(value);
+		else if(strcmp(name, "battery") == 0)
+			config->hotkeyMaps[OAF_HOTKEY_BATTERY] = parseButtons(value);
+		else if(strcmp(name, "brightnessUp") == 0)
+			config->hotkeyMaps[OAF_HOTKEY_BRIGHTNESS_UP] = parseButtons(value);
+		else if(strcmp(name, "brightnessDown") == 0)
+			config->hotkeyMaps[OAF_HOTKEY_BRIGHTNESS_DOWN] = parseButtons(value);
+		else if(strcmp(name, "backlightOn") == 0)
+			config->hotkeyMaps[OAF_HOTKEY_BACKLIGHT_ON] = parseButtons(value);
+		else if(strcmp(name, "backlightOff") == 0)
+			config->hotkeyMaps[OAF_HOTKEY_BACKLIGHT_OFF] = parseButtons(value);
+		else if(strcmp(name, "timePlus12h") == 0)
+			config->hotkeyMaps[OAF_HOTKEY_TIME_PLUS_12H] = parseButtons(value);
+		else if(strcmp(name, "timeMinus12h") == 0)
+			config->hotkeyMaps[OAF_HOTKEY_TIME_MINUS_12H] = parseButtons(value);
+		else if(strcmp(name, "hardAgbRestart") == 0)
+			config->hotkeyMaps[OAF_HOTKEY_HARD_AGB_RESTART] = parseButtons(value);
+	}
 	else if(strcmp(section, "advanced") == 0)
 	{
 		if(strcmp(name, "saveOverride") == 0)
 			config->saveOverride = (strcmp(value, "false") == 0 ? false : true);
+		if(strcmp(name, "colorOverride") == 0)
+			config->colorOverride = (strcmp(value, "false") == 0 ? false : true);
 		if(strcmp(name, "defaultSave") == 0)
 		{
 			if(strcmp(value, "eeprom_8k") == 0)
